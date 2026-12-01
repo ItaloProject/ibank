@@ -24,16 +24,22 @@ export async function GET(request: Request) {
   const semPremium = await bloqueadoNoNormal(slug);
   if (semPremium) return semPremium;
 
-  const linhas = await cardapioSql`
-    SELECT p.numero, p.criado_em, p.modo, p.pagamento, p.pagamento_status, p.total
-    FROM public.pedidos p
-    LEFT JOIN public.comandas c ON c.id = p.comanda_id
-    WHERE p.pizzaria_slug = ${slug}
-      AND p.status <> cancelado
-      AND (p.status = concluido OR c.status = fechada)
-      AND to_char(p.criado_em AT TIME ZONE America/Sao_Paulo, YYYY-MM) = ${mes}
-    ORDER BY p.criado_em`;
+  try {
+    const linhas = await cardapioSql`
+      SELECT p.numero, p.criado_em, p.modo, p.pagamento, p.pagamento_status, p.total
+      FROM public.pedidos p
+      LEFT JOIN public.comandas c ON c.id = p.comanda_id
+      WHERE p.pizzaria_slug = ${slug}
+        AND p.status <> 'cancelado'
+        AND (p.status = 'concluido' OR c.status = 'fechada')
+        AND to_char(p.criado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = ${mes}
+      ORDER BY p.criado_em`;
 
-  const { pedidos, resumo } = montarRelatorioVendas(linhas as unknown as LinhaVenda[]);
-  return json({ mes, pedidos, resumo });
+    const { pedidos, resumo } = montarRelatorioVendas(linhas as unknown as LinhaVenda[]);
+    return json({ mes, pedidos, resumo });
+  } catch (e) {
+    // Erro com CORS, para o painel mostrar a mensagem em vez de "Failed to fetch"
+    console.error("relatorio", e);
+    return json({ error: "Não foi possível montar o relatório. Tente de novo." }, 500);
+  }
 }
