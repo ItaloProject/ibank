@@ -58,12 +58,6 @@ export async function POST(request: Request) {
     }
   }
 
-  // O gatilho dispara ao gravar o pedido, antes do cardápio reservar os centavos do Pix.
-  // A reserva é idempotente, então reservamos aqui para o alerta já trazer o valor exato.
-  if (pedido.id && pedido.pagamento === "Pix") {
-    await cardapioSql`SELECT public.reservar_centavos_pix(${pedido.id}::uuid)`;
-  }
-
   // Telegram: avisa cada chat vinculado pelo dono (API oficial, sem risco de banimento)
   let telegram = 0;
   if (telegramToken()) {

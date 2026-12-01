@@ -39,10 +39,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!fechada) return json({ error: "Essa comanda já está fechada" }, 409);
 
   await cardapioSql`UPDATE public.pedidos SET pagamento = ${pagamento}, troco = ${troco} WHERE comanda_id = ${id} AND status <> 'cancelado'`;
-  if (pagamento === "Pix") {
-    for (const r of rodadas.filter((x) => x.status !== "cancelado")) {
-      await cardapioSql`SELECT public.reservar_centavos_pix(${r.id}::uuid)`;
-    }
-  }
   return json({ ok: true, total });
 }

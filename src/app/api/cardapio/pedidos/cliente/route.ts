@@ -94,15 +94,9 @@ export async function POST(request: Request) {
               ${pedido.subtotal}, ${pedido.taxa}, ${pedido.total}, ${pedido.pagamento}, ${pedido.troco}, 'cardapio', ${agendadoPara})
       RETURNING numero`;
 
-    // Pix: reserva os centavos que identificam o pagamento, para o cliente ver o valor exato na página do pedido
-    let centavosPix: number | null = null;
-    if (pedido.pagamento === "Pix") {
-      const [reserva] = await cardapioSql`SELECT public.reservar_centavos_pix(${id}::uuid) AS centavos`;
-      centavosPix = reserva?.centavos == null ? null : Number(reserva.centavos);
-    }
-
+    // Pix: o cliente paga o valor exato do pedido (sem centavos de identificação)
     return responde(
-      { ok: true, id, numero: Number(novo.numero), subtotal: pedido.subtotal, taxa: pedido.taxa, total: pedido.total, centavos_pix: centavosPix },
+      { ok: true, id, numero: Number(novo.numero), subtotal: pedido.subtotal, taxa: pedido.taxa, total: pedido.total, centavos_pix: null },
       201,
     );
   } catch (e) {

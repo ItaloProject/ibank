@@ -56,9 +56,6 @@ export async function POST(request: Request) {
               ${pedido.subtotal}, ${pedido.taxa}, ${pedido.total}, ${pedido.pagamento}, ${pedido.troco}, 'manual')
       RETURNING id, numero, total`;
 
-    // Pix: reserva os centavos que identificam o pagamento, igual ao pedido do cliente
-    if (pedido.pagamento === "Pix") await cardapioSql`SELECT public.reservar_centavos_pix(${novo.id}::uuid)`;
-
     return json({ ok: true, id: novo.id, numero: Number(novo.numero), total: Number(novo.total) }, 201);
   } catch (e) {
     if (e instanceof ErroPedido) return json({ error: e.message }, 400);
