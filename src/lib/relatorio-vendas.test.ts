@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { montarRelatorioVendas } from "@/lib/relatorio-vendas";
+import { mesValido, montarRelatorioVendas } from "@/lib/relatorio-vendas";
+
+describe("mês do relatório", () => {
+  it("aceita AAAA-MM, como o seletor de mês envia", () => {
+    expect(mesValido("2026-12")).toBe(true);
+    expect(mesValido("2027-01")).toBe(true);
+  });
+
+  it("recusa formatos e meses inválidos", () => {
+    for (const mes of ["", "2026-13", "2026-00", "2026-1", "dezembro", "2026-12-01"]) expect(mesValido(mes)).toBe(false);
+  });
+});
 
 const linha = (numero: number, pagamento: string, total: string, pagamento_status = "pendente") => ({
   numero,

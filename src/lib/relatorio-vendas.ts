@@ -27,6 +27,11 @@ export type ResumoVendas = {
 
 const reais = (valor: number) => Math.round(valor * 100) / 100;
 
+/** Mês do relatório no formato AAAA-MM, com mês de 01 a 12 */
+export function mesValido(mes: string): boolean {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(mes);
+}
+
 /** Monta o relatório de vendas: cada pedido finalizado e os totais, também por forma de pagamento */
 export function montarRelatorioVendas(linhas: LinhaVenda[]): { pedidos: VendaRelatorio[]; resumo: ResumoVendas } {
   const pedidos = linhas.map((l) => ({

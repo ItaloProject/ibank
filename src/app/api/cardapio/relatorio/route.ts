@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
-import { montarRelatorioVendas, type LinhaVenda } from "@/lib/relatorio-vendas";
+import { mesValido, montarRelatorioVendas, type LinhaVenda } from "@/lib/relatorio-vendas";
 
 export async function OPTIONS(request: Request) {
   return opcoes(request);
@@ -19,7 +19,7 @@ export async function GET(request: Request) {
   const slug = url.searchParams.get("slug") ?? "";
   const mes = url.searchParams.get("mes") ?? "";
   if (!slugValido(slug)) return json({ error: "Código inválido" }, 400);
-  if (!/^d{4}-d{2}$/.test(mes)) return json({ error: "Mês inválido" }, 400);
+  if (!mesValido(mes)) return json({ error: "Mês inválido" }, 400);
   if (!(await podeEditarPizzaria(usuario, slug))) return json({ error: "Sem permissão" }, 403);
   const semPremium = await bloqueadoNoNormal(slug);
   if (semPremium) return semPremium;
