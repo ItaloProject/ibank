@@ -5,6 +5,8 @@ import { signToken } from "@/lib/auth";
 import { json, opcoes } from "@/lib/cardapio-acesso";
 import { bloqueioAtivo, chavesDeLogin, limparFalhas, mensagemBloqueio, registrarFalha } from "@/lib/login-limit";
 import { describeDevice, ensureSessionColumns, isSessionAlive } from "@/lib/session";
+import cardapioSql from "@/lib/cardapio-db";
+import { assinarSessaoConta } from "@/lib/conta-sessao";
 
 export async function OPTIONS(request: Request) {
   return opcoes(request);
@@ -12,7 +14,10 @@ export async function OPTIONS(request: Request) {
 
 const HASH_FALSO = "$2b$10$p9SNafGgWS7jkR/p89IXmOBKv373KorcKXc9kwVx4B55IiFXizQ2O";
 
-/** Login do painel do cardápio: mesmo usuário/senha do Muvo; token com sid (mesma sessão única). */
+/**
+ * Login do painel do cardápio. Primeiro tenta a conta do Muvo (usuário e senha; token com sid, sessão única).
+ * Se não houver conta do Muvo com esse usuário, tenta a conta própria do cardápio (e-mail e senha do dono).
+ */
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as {
     username?: string;
@@ -39,9 +44,19 @@ export async function POST(request: Request) {
   `;
   const user = rows[0];
   if (!user) {
-    await bcrypt.compare(password, HASH_FALSO);
-    await registrarFalha(chaves);
-    return json({ error: "Usuário ou senha incorretos" }, 401);
+    // Dono de pizzaria com conta própria do cardápio (não é usuário do Muvo)
+    const [conta] = await cardapioSql`
+      SELECT id, email, nome, password_hash, ativo FROM public.contas_cardapio
+      WHERE lower(email) = ${username.toLowerCase().trim()}`;
+    if (!conta || !(await bcrypt.compare(password, (conta?.password_hash as string) ?? HASH_FALSO))) {
+      await registrarFalha(chaves);
+      return json({ error: "Usuário ou senha incorretos" }, 401);
+    }
+    await limparFalhas([chaves[0]]);
+    if (!conta.ativo) return json({ error: "Conta desativada. Fale com o administrador." }, 403);
+    const nome = (conta.nome as string) || (conta.email as string);
+    const token = await assinarSessaoConta({ contaId: conta.id as string, email: String(conta.email).toLowerCase(), nome });
+    return json({ token, name: nome, isAdmin: false });
   }
   if (!(await bcrypt.compare(password, user.password_hash as string))) {
     await registrarFalha(chaves);

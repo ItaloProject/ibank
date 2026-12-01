@@ -6,9 +6,13 @@ export type { LinhaAcesso } from "@/lib/permissoes-pizzaria";
 import { getSession, verifyToken, type SessionUser } from "@/lib/auth";
 import { ensureSessionColumns, sessionMatches } from "@/lib/session";
 import { lerSessaoGarcom } from "@/lib/garcom-sessao";
+import { lerSessaoConta } from "@/lib/conta-sessao";
 
-/** garcomSlug: quando é um garçom, a única pizzaria dele. Garçom não tem conta no Muvo. */
-export type UsuarioCardapio = { userId: string; name: string; isAdmin: boolean; garcomSlug?: string };
+/**
+ * garcomSlug: quando é um garçom, a única pizzaria dele. Garçom não tem conta no Muvo.
+ * contaEmail: quando é um dono com conta própria do cardápio (também sem conta no Muvo).
+ */
+export type UsuarioCardapio = { userId: string; name: string; isAdmin: boolean; garcomSlug?: string; contaEmail?: string };
 
 /**
  * Quem está chamando a API do cardápio. Aceita o token do login (Authorization: Bearer)
@@ -24,6 +28,13 @@ export async function usuarioCardapio(request: Request): Promise<UsuarioCardapio
       const [ativo] = await cardapioSql`SELECT nome FROM public.garcons WHERE id = ${garcom.garcomId}::uuid AND ativo AND pizzaria_slug = ${garcom.slug}`;
       if (!ativo) return json({ error: "Sessão encerrada. Entre de novo." }, 401);
       return { userId: `garcom:${garcom.garcomId}`, name: ativo.nome as string, isAdmin: false, garcomSlug: garcom.slug };
+    }
+    const conta = await lerSessaoConta(cabecalho.slice(7));
+    if (conta) {
+      const [ativa] = await cardapioSql`
+        SELECT nome, email FROM public.contas_cardapio WHERE id = ${conta.contaId}::uuid AND ativo AND lower(email) = ${conta.email.toLowerCase()}`;
+      if (!ativa) return json({ error: "Sessão encerrada. Entre de novo." }, 401);
+      return { userId: `conta:${conta.contaId}`, name: (ativa.nome as string) || conta.email, isAdmin: false, contaEmail: String(ativa.email).toLowerCase() };
     }
     payload = await verifyToken(cabecalho.slice(7));
   } else {
@@ -82,6 +93,13 @@ export function opcoes(request: Request) {
 export async function acessosDoUsuario(usuario: UsuarioCardapio): Promise<LinhaAcesso[]> {
   // Garçom: só a pizzaria dele, com papel garcom (não pode gerenciar a equipe)
   if (usuario.garcomSlug) return [{ papel: "garcom", pizzaria_slug: usuario.garcomSlug }];
+  // Conta própria do cardápio: o e-mail vem da conta; nunca recebe papel de admin
+  if (usuario.contaEmail) {
+    const linhas = await cardapioSql`
+      SELECT papel, pizzaria_slug FROM public.acessos
+      WHERE lower(email) = ${usuario.contaEmail} AND NOT bloqueado AND papel <> 'admin'`;
+    return linhas.map((l) => ({ papel: String(l.papel), pizzaria_slug: l.pizzaria_slug == null ? null : String(l.pizzaria_slug) }));
+  }
   const [conta] = await sql`SELECT email FROM app_users WHERE user_id = ${usuario.userId}`;
   const email = typeof conta?.email === "string" ? conta.email.trim().toLowerCase() : "";
   if (!email) return [];
