@@ -60,10 +60,15 @@ export function ensureBotSchema(): Promise<void> {
   return ensured;
 }
 
-/** Guarda 👍, 👎 ou pergunta que o bot não soube responder. */
-export async function recordBotFeedback(userId: string, kind: FeedbackKind, question: string, answer: string): Promise<void> {
+/** Guarda 👍, 👎 ou pergunta que o bot não soube responder e devolve o id criado. */
+export async function recordBotFeedback(userId: string, kind: FeedbackKind, question: string, answer: string): Promise<number | null> {
   await ensureBotSchema();
-  await sql`INSERT INTO bot_feedback (user_id, kind, question, answer) VALUES (${userId}, ${kind}, ${question}, ${answer})`;
+  const rows = await sql`
+    INSERT INTO bot_feedback (user_id, kind, question, answer)
+    VALUES (${userId}, ${kind}, ${question}, ${answer})
+    RETURNING id
+  `;
+  return rows[0]?.id != null ? Number(rows[0].id) : null;
 }
 
 /** Últimas respostas que o usuário marcou como ruins, para a IA não repetir o erro. */
@@ -80,7 +85,7 @@ export async function recentDislikes(userId: string, limit = 3): Promise<{ pergu
 /** Registra um uso e diz se ainda está dentro do limite diário. */
 export async function consumeDailyQuota(
   userId: string,
-  kind: "chat" | "whatsapp" | "feedback" | "search",
+  kind: "chat" | "whatsapp" | "feedback" | "search" | "ai",
   limit: number,
   /** Teto somando todos os usuários, para serviços com cota gratuita única. */
   totalLimit?: number,

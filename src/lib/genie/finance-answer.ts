@@ -159,8 +159,25 @@ export function financeAnswer(cmd: FinanceCommand, cdi: number, plan: PlanNumber
         return { title: "Quanto você precisa por mês para viver?", note: "Diga por exemplo \"viver de renda com 5 mil por mês\", ou lance os gastos do mês no planejamento." };
       }
       const target = monthly * FREEDOM_MULTIPLE;
+      const rReal = yearToMonth(REAL_RATE_YEAR);
+      const pmt = (nMonths: number) => (target * rReal) / (Math.pow(1 + rReal, nMonths) - 1);
+      if (cmd.askMonthly) {
+        return {
+          title: `Para ter ${money(monthly)}/mês de renda passiva`,
+          value: `${money(pmt(180))}/mês (em 15 anos)`,
+          raw: pmt(180),
+          lines: [
+            { label: "Patrimônio necessário (regra dos 4%)", value: money(target) },
+            { label: "Investindo por 10 anos", value: `${money(pmt(120))}/mês` },
+            { label: "Investindo por 15 anos", value: `${money(pmt(180))}/mês`, tone: "good" },
+            { label: "Investindo por 20 anos", value: `${money(pmt(240))}/mês` },
+          ],
+          note: "Premissa: rendimento real de 4% ao ano acima da inflação (em poder de compra de hoje), começando do zero. Se você já tem patrimônio investido ou quer outro prazo, me diga o valor e os anos.",
+          chips: ["o que é renda passiva?", "o que é juros compostos?"],
+        };
+      }
       const aporte = plan && plan.sobraPlanned > 0 ? plan.sobraPlanned : 0;
-      const n = aporte ? monthsToTarget(target, aporte, yearToMonth(REAL_RATE_YEAR)) : null;
+      const n = aporte ? monthsToTarget(target, aporte, rReal) : null;
       const lines: GenieLine[] = [
         { label: "Custo de vida por mês", value: money(monthly) },
         { label: "Rende por mês a 4% ao ano acima da inflação", value: money(target * 0.04 / 12) },

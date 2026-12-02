@@ -69,15 +69,32 @@ export function guessType(name: string, said: ItemType | null): ItemType {
 
 /** Item do mês com nome parecido, de preferência dentro do grupo indicado. */
 export function findItem(name: string, items: PlanItem[], groupId?: string | null): PlanItem | null {
+  return findItems(name, items, groupId)[0] ?? null;
+}
+
+/** Todos os itens parecidos, ordenados da melhor correspondência para a mais ampla (para desambiguar). */
+export function findItems(name: string, items: PlanItem[], groupId?: string | null): PlanItem[] {
   const n = normalize(name);
-  if (!n) return null;
+  if (!n) return [];
   const pool = groupId ? items.filter((i) => i.groupId === groupId) : items;
   const norm = pool.map((i) => [i, normalize(i.name)] as const);
-  return norm.find(([, x]) => x === n)?.[0]
-    ?? norm.find(([, x]) => x.startsWith(n) || n.startsWith(x))?.[0]
-    ?? norm.find(([, x]) => x.includes(n) || (n.length >= 4 && n.includes(x)))?.[0]
-    ?? norm.find(([, x]) => similar(n, x))?.[0]
-    ?? null;
+  const exact = norm.filter(([, x]) => x === n).map(([i]) => i);
+  if (exact.length === 1) return exact;
+  if (exact.length > 1) return exact;
+  const seen = new Set<string>();
+  const out: PlanItem[] = [];
+  const push = (list: PlanItem[]) => {
+    for (const i of list) {
+      if (!seen.has(i.id)) {
+        seen.add(i.id);
+        out.push(i);
+      }
+    }
+  };
+  push(norm.filter(([, x]) => x.startsWith(n) || n.startsWith(x)).map(([i]) => i));
+  push(norm.filter(([, x]) => x.includes(n) || (n.length >= 4 && n.includes(x))).map(([i]) => i));
+  push(norm.filter(([, x]) => similar(n, x)).map(([i]) => i));
+  return out;
 }
 
 function totals(s: PlanSnapshot) {
@@ -151,7 +168,9 @@ export function answer(cmd: GenieCommand, s: PlanSnapshot, cdi: number = FALLBAC
           { label: "Total que você colocou", value: money(r.invested) },
           { label: "Rendimento", value: money(r.interest), tone: "good" as const },
         ],
-        note: "Simulação sem Imposto de Renda e com taxa constante no período.",
+        note: cmd.rateLabel.includes("estimado")
+          ? "Premissa: 100% do CDI bruto atual mantido no período (sem descontar IR). Informe outra taxa se quiser simular diferente."
+          : "Simulação sem Imposto de Renda e com taxa constante no período.",
       };
     }
 
@@ -169,6 +188,40 @@ export function answer(cmd: GenieCommand, s: PlanSnapshot, cdi: number = FALLBAC
           ...(fitsIn !== null ? [{ label: "Parte da sua renda", value: `${plain(fitsIn * 100)}%`, tone: fitsIn > 0.3 ? ("bad" as const) : undefined }] : []),
         ],
         note: cmd.rateMonth ? undefined : "Sem juros: o valor dividido igualmente.",
+      };
+    }
+
+    case "canAfford": {
+      const n = cmd.parcelas ?? 10;
+      const pmt = round2(cmd.total / n);
+      const pmt12 = round2(cmd.total / 12);
+      const hasPlan = s.salary > 0;
+      const sobraDepois = round2(t.sobraPlanned - pmt);
+      const cabe = hasPlan && sobraDepois >= 0;
+      return {
+        title: `Simulação de compra: ${cmd.item} (${money(cmd.total)})`,
+        value: hasPlan
+          ? (cabe ? `Cabe em ${n}x de ${money(pmt)}` : `Aperta em ${n}x de ${money(pmt)}`)
+          : `${n}x de ${money(pmt)} (sem juros)`,
+        raw: pmt,
+        tone: hasPlan ? (cabe ? "good" : "bad") : undefined,
+        lines: [
+          { label: `Em ${n}x sem juros`, value: `${money(pmt)}/mês` },
+          ...(!cmd.parcelas ? [{ label: "Em 12x sem juros", value: `${money(pmt12)}/mês` }] : []),
+          ...(hasPlan
+            ? [
+                { label: "Sobra planejada hoje", value: money(t.sobraPlanned) },
+                {
+                  label: `Sobra após parcela (${n}x)`,
+                  value: money(sobraDepois),
+                  tone: cabe ? ("good" as const) : ("bad" as const),
+                },
+              ]
+            : []),
+        ],
+        note: hasPlan
+          ? "Não lancei nenhum gasto. Se houver juros no parcelamento ou se comprometer sua reserva, vale esperar ou aumentar a entrada."
+          : "Não lancei nenhum gasto. Informe sua renda do mês para eu checar se a parcela cabe na sobra.",
       };
     }
 

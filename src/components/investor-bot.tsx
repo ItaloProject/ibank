@@ -23,9 +23,10 @@ export { EXPLAIN_GOAL_EVENT, EXPLAIN_GOAL_QUESTION } from "@/lib/bot-replies";
 import { detectIntent, keywordIntent, profileTarget, type Intent } from "@/lib/bot-intent";
 import { matchLocalPortfolio } from "@/lib/bot-local";
 import { askAbout, asksExample, findTerms, holdingsFor, termById, termExample, termMarkdown, type Term } from "@/lib/glossary";
-import { dayYieldReply, financeReply, missingPeriodReply, withPendingPeriod, type DayYield } from "@/lib/genie/local-answer";
+import { dayYieldReply, financeReply, followUpAmountReply, missingPeriodReply, withPendingPeriod, type DayYield } from "@/lib/genie/local-answer";
 import { answerMarkdown } from "@/lib/genie/answer";
 import { chatTopic, investorChatText, looksLikeWebQuestion } from "@/lib/genie/chat";
+import { complianceRefusal, curatedKnowledgeReply, marketRateReply, type MarketRatesInput } from "@/lib/ai/knowledge";
 import { SNOOZE_DAYS, alertStatus, snoozeChoice, type AlertChoices } from "@/lib/alert-choices";
 import {
   ALERTS_CHANGED_EVENT,
@@ -470,6 +471,7 @@ export function InvestorBot({
   const lastDayRef = useRef<DayYield | null>(null);
   /** Pergunta de rendimento que ficou sem prazo: a próxima mensagem, só um prazo, completa essa pergunta. */
   const pendingPeriodRef = useRef<string | null>(null);
+  const lastCalcQuestionRef = useRef<string | null>(null);
 
   useEffect(() => {
     try {
@@ -573,7 +575,15 @@ export function InvestorBot({
   }
 
   /** Glossário ou conta pronta: a mesma resposta do Gênio, sem chamar a inteligência artificial. */
-  function localReply(question: string, cdi: number): Msg | null {
+  function localReply(question: string, cdi: number, rates?: MarketRatesInput | null): Msg | null {
+    const refusal = complianceRefusal(question);
+    if (refusal) {
+      return { id: uid(), role: "bot", blocks: [{ kind: "md", text: refusal }], ai: refusal, q: question, followups: ["rebal", "visao"] };
+    }
+    const market = marketRateReply(question, rates ?? { cdiAnual: cdi });
+    if (market) {
+      return { id: uid(), role: "bot", blocks: [{ kind: "md", text: market }], ai: market, q: question, followups: ["visao", "rebal"] };
+    }
     const pending = pendingPeriodRef.current;
     pendingPeriodRef.current = null;
     const full = withPendingPeriod(pending, question);
@@ -587,25 +597,37 @@ export function InvestorBot({
     }
     const topic = chatTopic(question);
     if (topic) {
+      if (topic === "simplify" && prev) {
+        const example = termExample(prev);
+        const text = example ? `**${prev.name.replace(/\s*\(.*\)$/, "")} na prática**\n\n${example}` : termMarkdown(prev);
+        lastTermRef.current = prev;
+        return { id: uid(), role: "bot", blocks: [{ kind: "md", text }], ai: text, q: question, followups: ["visao", "rebal"] };
+      }
       const text = investorChatText(topic);
       return { id: uid(), role: "bot", blocks: [{ kind: "md", text }], ai: text, q: question, followups: ["visao", "rebal"] };
     }
     const byDays = dayYieldReply(full, cdi, lastDayRef.current);
     if (byDays) {
       lastDayRef.current = byDays.cmd;
+      lastCalcQuestionRef.current = full;
       const text = answerMarkdown(byDays.answer);
       return { id: uid(), role: "bot", blocks: [{ kind: "md", text }], ai: text, q: question, followups: ["visao", "rebal"] };
     }
     const portfolio = portfolioReply(question);
     if (portfolio) return portfolio;
+    const curated = curatedKnowledgeReply(question, { hasEmergenciaCaixinha: Boolean(context.hasEmergenciaCaixinha) });
+    if (curated) {
+      return { id: uid(), role: "bot", blocks: [{ kind: "md", text: curated }], ai: curated, q: question, followups: ["visao", "rebal"] };
+    }
     const terms = findTerms(question);
     if (terms.length) {
       lastTermRef.current = terms[terms.length - 1];
       return glossaryReply(question, terms);
     }
-    const calc = financeReply(full, cdi) ?? missingPeriodReply(full);
+    const calc = financeReply(full, cdi) ?? missingPeriodReply(full) ?? followUpAmountReply(full, cdi, lastCalcQuestionRef.current);
     if (!calc) return null;
     if (missingPeriodReply(full)) pendingPeriodRef.current = full;
+    else if (financeReply(full, cdi)) lastCalcQuestionRef.current = full;
     const text = answerMarkdown(calc);
     return { id: uid(), role: "bot", blocks: [{ kind: "md", text }], ai: text, q: question, followups: ["visao", "rebal"] };
   }
@@ -715,8 +737,9 @@ export function InvestorBot({
         if (localHit?.kind === "intent" && localHit.intent === "rebal") {
           reply = await rebalance();
         } else {
-          const cdi = (await loadResearch())?.rates?.cdiAnual ?? FALLBACK_CDI;
-          const local = localReply(userText, cdi);
+          const research = await loadResearch();
+          const cdi = research?.rates?.cdiAnual ?? FALLBACK_CDI;
+          const local = localReply(userText, cdi, research?.rates ?? null);
           if (local) await new Promise((r) => setTimeout(r, THINK_MS));
           reply = local ?? (await learnedReply(userText)) ?? (await askLocalOnly(userText));
         }
