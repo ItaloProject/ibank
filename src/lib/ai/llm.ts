@@ -15,6 +15,39 @@ export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 export type ToolDef = { name: string; description: string; input_schema: Record<string, unknown> };
 
+export type AgentToolCall = { id: string; name: string; input: unknown };
+
+export type AgentLlmTurnResult = {
+  text: string;
+  toolCalls: AgentToolCall[];
+  tokensIn: number;
+  tokensOut: number;
+  provider: "anthropic" | "openai";
+  model: string;
+  estimatedCostUsd: number;
+  /** Bloco bruto do assistente para continuar o laço de tool_use na próxima rodada. */
+  rawAssistantMessage: unknown;
+};
+
+/** Estimativa conservadora de custo em USD por milhão de tokens (entrada/saída). */
+export function estimateCostUsd(model: string, tokensIn: number, tokensOut: number): number {
+  const m = model.toLowerCase();
+  let inPerM = 0.8;
+  let outPerM = 4.0;
+  if (m.includes("sonnet")) {
+    inPerM = 3.0;
+    outPerM = 15.0;
+  } else if (m.includes("gpt-4.1-mini") || m.includes("mini")) {
+    inPerM = 0.4;
+    outPerM = 1.6;
+  } else if (m.includes("gpt-4.1") || m.includes("gpt-4o")) {
+    inPerM = 2.0;
+    outPerM = 8.0;
+  }
+  const usd = (Math.max(0, tokensIn) * inPerM + Math.max(0, tokensOut) * outPerM) / 1_000_000;
+  return Math.round(usd * 1_000_000) / 1_000_000;
+}
+
 export function llmEnabled(): boolean {
   const v = process.env.MUVO_LLM_ENABLED?.trim().toLowerCase();
   return v === "1" || v === "true";
@@ -120,4 +153,124 @@ export async function completeChatWithTools(
     last = [textOf(content)];
   }
   return last[0] || "Não consegui concluir o cálculo. Tente reformular a pergunta.";
+}
+
+/**
+ * Executa um passo do agente no provedor configurado (Anthropic ou OpenAI),
+ * retornando texto, pedidos de ferramenta, tokens e custo estimado.
+ * Todo texto (system, mensagens e resultados) é sanitizado por `redactPii`.
+ */
+export async function stepAgentLlm(params: {
+  system: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  conversation: any[];
+  tools: ToolDef[];
+  maxTokens?: number;
+}): Promise<AgentLlmTurnResult> {
+  const provider = llmProvider();
+  if (!provider) {
+    throw new Error(llmEnabled() ? "Nenhum provedor de IA configurado" : "IA desligada (MUVO_LLM_ENABLED)");
+  }
+
+  const system = redactPii(params.system);
+  const maxTokens = params.maxTokens ?? 900;
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const sanitizeBlock = (msg: any): any => {
+    if (typeof msg?.content === "string") {
+      return { ...msg, content: redactPii(msg.content) };
+    }
+    if (Array.isArray(msg?.content)) {
+      return {
+        ...msg,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        content: msg.content.map((b: any) =>
+          typeof b?.text === "string"
+            ? { ...b, text: redactPii(b.text) }
+            : typeof b?.content === "string"
+              ? { ...b, content: redactPii(b.content) }
+              : b,
+        ),
+      };
+    }
+    return msg;
+  };
+
+  const sanitizedConvo = params.conversation.map(sanitizeBlock);
+
+  if (provider === "anthropic") {
+    const model = anthropicModel();
+    const data = await anthropicCall({
+      max_tokens: maxTokens,
+      system,
+      messages: sanitizedConvo,
+      ...(params.tools.length ? { tools: params.tools } : {}),
+    });
+    const content = Array.isArray(data?.content) ? data.content : [];
+    const toolCalls: AgentToolCall[] = content
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .filter((b: any) => b?.type === "tool_use")
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((b: any) => ({ id: String(b.id), name: String(b.name), input: b.input ?? {} }));
+    const tokensIn = Number(data?.usage?.input_tokens ?? 0);
+    const tokensOut = Number(data?.usage?.output_tokens ?? 0);
+    return {
+      text: textOf(content),
+      toolCalls,
+      tokensIn,
+      tokensOut,
+      provider: "anthropic",
+      model,
+      estimatedCostUsd: estimateCostUsd(model, tokensIn, tokensOut),
+      rawAssistantMessage: { role: "assistant", content },
+    };
+  }
+
+  const model = process.env.OPENAI_MODEL?.trim() || "gpt-4.1-mini";
+  const openAiTools = params.tools.map((t) => ({
+    type: "function",
+    function: { name: t.name, description: t.description, parameters: t.input_schema },
+  }));
+  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.OPENAI_API_KEY!.trim()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      messages: [{ role: "system", content: system }, ...sanitizedConvo],
+      ...(openAiTools.length ? { tools: openAiTools } : {}),
+    }),
+    cache: "no-store",
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const data: any = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error?.message ?? `OpenAI ${res.status}`);
+  const msg = data?.choices?.[0]?.message ?? {};
+  const toolCalls: AgentToolCall[] = Array.isArray(msg?.tool_calls)
+    ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      msg.tool_calls.map((tc: any) => {
+        let parsed: unknown = {};
+        try {
+          parsed = typeof tc?.function?.arguments === "string" ? JSON.parse(tc.function.arguments) : (tc?.function?.arguments ?? {});
+        } catch {
+          parsed = {};
+        }
+        return { id: String(tc.id), name: String(tc?.function?.name ?? ""), input: parsed };
+      })
+    : [];
+  const tokensIn = Number(data?.usage?.prompt_tokens ?? 0);
+  const tokensOut = Number(data?.usage?.completion_tokens ?? 0);
+  return {
+    text: String(msg?.content ?? "").trim(),
+    toolCalls,
+    tokensIn,
+    tokensOut,
+    provider: "openai",
+    model,
+    estimatedCostUsd: estimateCostUsd(model, tokensIn, tokensOut),
+    rawAssistantMessage: msg,
+  };
 }
