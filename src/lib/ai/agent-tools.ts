@@ -12,6 +12,7 @@ export const TOOL_RISK: Record<string, ToolRisk> = {
   fetch_yahoo_quote: "read",
   finance_calc: "read",
   read_plan_month: "read",
+  search_knowledge: "read",
   open_app_screen: "redirect_only",
   move_money: "redirect_only",
   create_plan_group: "write_confirm",
@@ -42,6 +43,7 @@ import {
   markPlanItemPaidForUser,
   updatePlanItemForUser,
 } from "@/lib/server/plan-agent-actions";
+import { searchKnowledgeBase } from "@/lib/ai/knowledge-rag";
 
 const PRODUTOS = ["cdb", "lci", "lca", "tesouro", "poupanca", "lc", "rdb", "debenture"] as const;
 
@@ -119,6 +121,23 @@ export const AGENT_TOOL_DEFS: ToolDef[] = [
       properties: {
         mes: { type: "string", description: "Mês no formato YYYY-MM. Se omitido, usa o mês atual." },
       },
+    },
+  },
+  {
+    name: "search_knowledge",
+    description:
+      "Consulta a base de conhecimento curada do Muvo (ajuda do app, educação financeira e tributação BR) com fonte e data de atualização.",
+    input_schema: {
+      type: "object",
+      properties: {
+        pergunta: { type: "string", description: "Tema ou dúvida a pesquisar (ex.: FGC, IR de ações, cancelamento Muvo)." },
+        categoria: {
+          type: "string",
+          enum: ["ajuda_muvo", "educacao_financeira", "tributacao_br"],
+          description: "Filtro opcional de categoria.",
+        },
+      },
+      required: ["pergunta"],
     },
   },
   {
@@ -300,6 +319,11 @@ const FinanceCalcArgs = z.object({
 
 const ReadPlanArgs = z.object({
   mes: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+});
+
+const SearchKnowledgeArgs = z.object({
+  pergunta: z.string().trim().min(2).max(400),
+  categoria: z.enum(["ajuda_muvo", "educacao_financeira", "tributacao_br"]).optional(),
 });
 
 const OpenScreenArgs = z.object({
@@ -826,6 +850,36 @@ export async function executeAgentTool(
         ctx.fullName,
       ),
       action: { label: target.label, kind: "navigate", href: target.href },
+    };
+  }
+
+  if (name === "search_knowledge") {
+    const parsed = SearchKnowledgeArgs.safeParse(cleanArgs);
+    if (!parsed.success) {
+      return { ok: false, risk, output: serializeSafe({ erro: "Informe a pergunta para busca." }, ctx.fullName) };
+    }
+    const res = await searchKnowledgeBase(parsed.data.pergunta, {
+      category: parsed.data.categoria,
+      limit: 3,
+    });
+    return {
+      ok: true,
+      risk,
+      output: serializeSafe(
+        {
+          backend: res.backend,
+          resultados: res.hits.map((h) => ({
+            documento_id: h.documentId,
+            titulo: h.title,
+            secao: h.heading,
+            categoria: h.category,
+            trecho: h.snippet,
+            citacao: h.citationLabel,
+            atualizado_em: h.updatedAt,
+          })),
+        },
+        ctx.fullName,
+      ),
     };
   }
 

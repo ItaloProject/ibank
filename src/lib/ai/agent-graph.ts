@@ -3,6 +3,7 @@ import { Annotation, Command, END, interrupt, START, StateGraph, type BaseCheckp
 import type { AgentAction, AgentCard, AgentStatusStage, AgentSurface } from "@/lib/ai/agent-sse";
 import { PostgresCheckpointSaver } from "@/lib/ai/checkpointer";
 import { complianceRefusal, marketRateReply } from "@/lib/ai/knowledge";
+import { formatKnowledgeReply, searchKnowledgeBase } from "@/lib/ai/knowledge-rag";
 import { llmEnabled, llmProvider, stepAgentLlm, type AgentLlmTurnResult, type ChatMessage, type ToolDef } from "@/lib/ai/llm";
 import { firstName, redactNames, redactPii } from "@/lib/ai/pii";
 import { createAgentToolRunner } from "@/lib/ai/agent-tools";
@@ -1394,6 +1395,34 @@ export async function runAgentGraph(
             pendingTask: nextPendingOnNormalExit,
             escapedPending,
           };
+        }
+
+        // 3b. Base de conhecimento curada (RAG pgvector / fallback local com citação datada)
+        if (!/\b(?:minha|meu|meus|minhas|monta|monte|estrat[eé]gia|aposentadoria|combinando)\b/i.test(effectiveQ)) {
+          const kb = await searchKnowledgeBase(effectiveQ, { limit: 2 }).catch(() => null);
+          const strongHits = (kb?.hits ?? []).filter((h) => h.score >= 0.95);
+          const kbText = formatKnowledgeReply(strongHits);
+          if (kbText) {
+            deps.onStatus?.("deterministic", "Consultando base curada...");
+            return {
+              route: "deterministic" as const,
+              layer: "knowledge_rag",
+              reply: kbText,
+              cards: [],
+              actions: [],
+              toolsUsed: [{ name: "search_knowledge", risk: "read" as const, ok: true, durationMs: 0 }],
+              tokensIn: 0,
+              tokensOut: 0,
+              provider: null,
+              model: null,
+              estimatedCostUsd: 0,
+              status: "ok" as const,
+              error: null,
+              pendingToolCalls: [],
+              pendingTask: nextPendingOnNormalExit,
+              escapedPending,
+            };
+          }
         }
       }
 
