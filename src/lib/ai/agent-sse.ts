@@ -37,6 +37,9 @@ export type AgentSseEvent =
         layer: string;
         status: "ok" | "offline" | "error" | "interrupt";
         offline: boolean;
+        pendingTask?: unknown;
+        pendingConfirm?: { actionId: string; title: string; summary: string } | null;
+        planMutated?: boolean;
       };
     }
   | { event: "error"; data: { error: string } };

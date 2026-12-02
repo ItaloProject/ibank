@@ -54,6 +54,14 @@ import {
 } from "@/lib/plan-view";
 import { WhatsappPanel } from "@/components/bot/whatsapp-panel";
 import { RiskProfilePicker, saveRiskProfile } from "@/components/bot/risk-profile-picker";
+import {
+  deleteAgentThreadRemote,
+  isUnifiedAgentEnabled,
+  migrateLegacyStorageThread,
+  streamAgentChat,
+} from "@/lib/ai/agent-client";
+import type { AgentAction, AgentCard } from "@/lib/ai/agent-sse";
+import { readBotPageContext } from "@/lib/bot-page-context";
 
 /** Mascote do Muvo; o desenho tem fundo claro próprio, então serve nos dois temas. */
 function BotAvatar({ className }: { className?: string }) {
@@ -81,6 +89,8 @@ const INTENTS: Partial<Record<Intent, { label: string; ask: string; icon: Lucide
 };
 
 const STORAGE_CHAT = "muvo_bot_chat_v3";
+const STORAGE_AGENT_THREAD = "muvo_agent_thread_investimentos";
+const STORAGE_AGENT_MIGRATED = "muvo_agent_migrated_inv_v1";
 const STORAGE_EXPANDED = "muvo_bot_expanded";
 const MAX_STORED = 60;
 const THINK_MS = 650;
@@ -453,7 +463,10 @@ export function InvestorBot({
   const [expanded, setExpanded] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [statusLabel, setStatusLabel] = useState<string | null>(null);
+  const [agentThreadId, setAgentThreadId] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<Msg[]>(() => [welcome()]);
+  const agentEnabled = isUnifiedAgentEnabled();
   const [revealId, setRevealId] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [seenAlerts, setSeenAlerts] = useState<Set<string>>(() => new Set());
@@ -485,6 +498,8 @@ export function InvestorBot({
           : [];
         if (valid.length) setMessages(valid);
       }
+      const savedThread = localStorage.getItem(STORAGE_AGENT_THREAD);
+      if (savedThread) setAgentThreadId(savedThread);
       setExpanded(localStorage.getItem(STORAGE_EXPANDED) === "1");
       const prefs = loadAlertPrefs();
       setSeenAlerts(prefs.seen);
@@ -503,6 +518,23 @@ export function InvestorBot({
       window.removeEventListener("storage", sync);
     };
   }, []);
+
+  useEffect(() => {
+    if (!hydrated || !agentEnabled) return;
+    const savedThread = (() => {
+      try { return localStorage.getItem(STORAGE_AGENT_THREAD) ?? undefined; } catch { return undefined; }
+    })();
+    void migrateLegacyStorageThread({
+      surface: "investimentos",
+      threadId: savedThread,
+      migrationFlagKey: STORAGE_AGENT_MIGRATED,
+    }).then((res) => {
+      if (res.threadId) {
+        setAgentThreadId(res.threadId);
+        try { localStorage.setItem(STORAGE_AGENT_THREAD, res.threadId); } catch { /* ignore */ }
+      }
+    });
+  }, [hydrated, agentEnabled]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -696,11 +728,11 @@ export function InvestorBot({
     return replyFor("help", botContext, researchCache.current);
   }
 
-  function sendFeedback(kind: "up" | "down" | "sem_resposta", question: string, answer: string) {
+  function sendFeedback(kind: "up" | "down" | "sem_resposta", question: string, answer: string, runId?: number | null) {
     void fetch("/api/bot/feedback", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind, question, answer }),
+      body: JSON.stringify({ kind, question, answer, ...(runId ? { runId } : {}) }),
     }).catch(() => {});
   }
 
@@ -708,11 +740,101 @@ export function InvestorBot({
     const m = messages.find((x) => x.id === id);
     if (!m || m.role !== "bot" || !m.q || m.rated) return;
     setMessages((prev) => prev.map((x) => (x.id === id && x.role === "bot" ? { ...x, rated } : x)));
-    sendFeedback(rated, m.q, m.ai ?? "");
+    sendFeedback(rated, m.q, m.ai ?? "", m.runId);
+  }
+
+  async function askViaAgent(
+    userText: string,
+    opts?: { confirmAction?: { approved: boolean; actionId?: string }; silentUser?: boolean },
+  ) {
+    if (busy) return;
+    const botId = uid();
+    if (!opts?.silentUser) {
+      setMessages((prev) => [...prev, { id: uid(), role: "user", text: userText }]);
+    }
+    setBusy(true);
+    setStatusLabel("Analisando sua pergunta…");
+    try {
+      const collectedCards: AgentCard[] = [];
+      const collectedActions: AgentAction[] = [];
+      let msgCreated = false;
+      let resTextRef = "";
+      const upsertBot = (text: string, extra?: Partial<Extract<Msg, { role: "bot" }>>) => {
+        setMessages((prev) => {
+          const nextMsg: Msg = {
+            id: botId,
+            role: "bot",
+            blocks: text ? [{ kind: "md", text }] : [],
+            ai: text,
+            q: userText,
+            followups: ["visao", "rebal"],
+            ...(collectedCards.length ? { agentCards: [...collectedCards] } : {}),
+            ...(collectedActions.length ? { agentActions: [...collectedActions] } : {}),
+            ...extra,
+          };
+          if (!msgCreated) {
+            msgCreated = true;
+            return [...prev, nextMsg];
+          }
+          return prev.map((m) => (m.id === botId ? nextMsg : m));
+        });
+      };
+
+      const res = await streamAgentChat({
+        message: userText,
+        threadId: agentThreadId,
+        surface: "investimentos",
+        pageContext: readBotPageContext() ?? undefined,
+        confirmAction: opts?.confirmAction,
+        onStatus: (st) => setStatusLabel(st.label),
+        onCard: (c) => {
+          collectedCards.push(c);
+          upsertBot(resTextRef);
+        },
+        onAction: (a) => {
+          collectedActions.push(a);
+          upsertBot(resTextRef);
+        },
+        onDelta: (_chunk, acc) => {
+          resTextRef = acc;
+          upsertBot(acc);
+        },
+      });
+      if (res.done?.threadId && res.done.threadId !== agentThreadId) {
+        setAgentThreadId(res.done.threadId);
+        try { localStorage.setItem(STORAGE_AGENT_THREAD, res.done.threadId); } catch { /* ignore */ }
+      }
+      setRevealId(botId);
+      upsertBot(res.reply, {
+        runId: res.done?.runId ?? null,
+        agentCards: res.cards,
+        agentActions: res.actions,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Sem conexão com o servidor. Verifique a internet e tente de novo.";
+      const reply = errorReply(msg);
+      setRevealId(reply.id);
+      setMessages((prev) => [...prev, reply]);
+    } finally {
+      setStatusLabel(null);
+      setBusy(false);
+    }
   }
 
   async function ask(userText: string, intent: Intent, change?: { to: RiskProfile; from: RiskProfile | null }) {
     if (busy) return;
+    if (
+      agentEnabled &&
+      !change &&
+      intent !== "whatsapp" &&
+      intent !== "perfil" &&
+      intent !== "pdf" &&
+      intent !== "rebal" &&
+      intent !== "transicao"
+    ) {
+      await askViaAgent(userText);
+      return;
+    }
     const history = messages;
     setMessages((prev) => [...prev, { id: uid(), role: "user", text: userText }]);
     setBusy(true);
@@ -786,6 +908,11 @@ export function InvestorBot({
   }
 
   function resetChat() {
+    if (agentEnabled && agentThreadId) {
+      void deleteAgentThreadRemote(agentThreadId);
+      setAgentThreadId(undefined);
+      try { localStorage.removeItem(STORAGE_AGENT_THREAD); } catch { /* ignore */ }
+    }
     setMessages([welcome()]);
     setRevealId(null);
     setInput("");
@@ -897,7 +1024,7 @@ export function InvestorBot({
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-lg font-medium leading-none tracking-tight">Muvo</h2>
               <p className="mt-1 truncate text-[11px] text-white/45" aria-live="polite">
-                {busy ? "Analisando sua carteira…" : "Carteira · rebalanceamento · WhatsApp"}
+                {busy ? (statusLabel ?? "Analisando sua carteira…") : "Carteira · rebalanceamento · WhatsApp"}
               </p>
             </div>
             <IconButton label="Nova conversa" onClick={resetChat}>
@@ -937,6 +1064,64 @@ export function InvestorBot({
                           />
                         </div>
                       ))}
+                      {m.agentCards && m.agentCards.length > 0 && (
+                        <div className="space-y-2">
+                          {m.agentCards.map((card) => (
+                            <section key={card.id} className="rounded-xl border border-white/[0.10] bg-white/[0.04] p-3">
+                              <p className="text-xs font-semibold text-white">{card.title}</p>
+                              {card.value && <p className="mt-1 text-lg font-semibold tabular-nums text-white">{card.value}</p>}
+                              {card.lines && card.lines.length > 0 && (
+                                <dl className="mt-2 space-y-1 text-xs">
+                                  {card.lines.map((line, li) => (
+                                    <div key={li} className="flex items-center justify-between gap-2">
+                                      <dt className="text-white/50">{line.label}</dt>
+                                      <dd className="font-medium text-white/85">{line.value}</dd>
+                                    </div>
+                                  ))}
+                                </dl>
+                              )}
+                              {card.note && <p className="mt-2 text-[11px] text-white/45">{card.note}</p>}
+                            </section>
+                          ))}
+                        </div>
+                      )}
+                      {m.agentActions && m.agentActions.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {m.agentActions.map((act, ai) => (
+                            <button
+                              key={ai}
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                if (act.kind === "navigate" && act.href) {
+                                  setOpen(false);
+                                  router.push(act.href, { scroll: false });
+                                } else if (act.kind === "confirm") {
+                                  const approved = Boolean(act.payload?.approved);
+                                  const actionId = typeof act.payload?.actionId === "string" ? act.payload.actionId : undefined;
+                                  void askViaAgent(approved ? "Confirmar" : "Cancelar", {
+                                    confirmAction: { approved, actionId },
+                                    silentUser: true,
+                                  });
+                                } else {
+                                  const msg = typeof act.payload?.message === "string" ? act.payload.message : act.label;
+                                  void ask(msg, detectIntent(msg));
+                                }
+                              }}
+                              className={cn(
+                                "inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors",
+                                act.kind === "confirm" && act.payload?.approved
+                                  ? "bg-white text-[#0D0D0D] hover:bg-white/90"
+                                  : "border border-white/15 bg-white/[0.06] text-white/80 hover:bg-white/[0.12] hover:text-white",
+                                FOCUS,
+                              )}
+                            >
+                              {act.label}
+                              {act.kind === "navigate" && <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       {m.ai && m.q && <FeedbackRow rated={m.rated} onRate={(r) => rate(m.id, r)} />}
                       {m === lastBot && !busy && m.followups && m.followups.length > 0 && (
                         <div

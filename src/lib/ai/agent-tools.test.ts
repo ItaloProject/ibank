@@ -106,6 +106,12 @@ describe("agent-tools + TOOL_RISK + sanitização PII", () => {
     expect(TOOL_RISK.read_plan_month).toBe("read");
     expect(TOOL_RISK.open_app_screen).toBe("redirect_only");
     expect(TOOL_RISK.move_money).toBe("redirect_only");
+    expect(TOOL_RISK.create_plan_item).toBe("write_confirm");
+    expect(TOOL_RISK.create_plan_group).toBe("write_confirm");
+    expect(TOOL_RISK.update_plan_item).toBe("write_confirm");
+    expect(TOOL_RISK.mark_plan_item_paid).toBe("write_confirm");
+    expect(TOOL_RISK.add_plan_income).toBe("write_confirm");
+    expect(TOOL_RISK.delete_plan_group).toBe("write_confirm");
     expect(TOOL_RISK.delete_plan_item).toBe("write_confirm");
   });
 
@@ -170,5 +176,60 @@ describe("agent-tools + TOOL_RISK + sanitização PII", () => {
     expect(del.ok).toBe(false);
     expect(del.blocked).toBe(true);
     expect(del.requiresConfirmation).toBe(true);
+
+    const createUnconfirmed = await executeAgentTool(
+      "create_plan_item",
+      { nome: "Netflix", planejado: 55, mes: "2026-12" },
+      ctx,
+    );
+    expect(createUnconfirmed.ok).toBe(false);
+    expect(createUnconfirmed.requiresConfirmation).toBe(true);
+  });
+
+  it("executa tools de escrita no planejamento apenas quando confirmed: true", async () => {
+    const createConfirmed = await executeAgentTool(
+      "create_plan_item",
+      { nome: "Netflix", planejado: 55, mes: "2026-12" },
+      {
+        ...ctx,
+        confirmed: true,
+        planMutations: {
+          createPlanGroup: async (_u, nomes) => ({ created: nomes.map((name) => ({ id: "g-new", name })), skipped: [] }),
+          createPlanItem: async (_u, p) => ({
+            ok: true,
+            id: "i-new",
+            name: p.name,
+            groupName: "Lazer",
+            planned: p.planned ?? 0,
+            actual: p.actual ?? 0,
+          }),
+          updatePlanItem: async (_u, p) => ({
+            ok: true,
+            id: p.itemId ?? "i-new",
+            name: p.itemName ?? "Item",
+            planned: p.planned ?? 0,
+            actual: p.actual ?? 0,
+          }),
+          markPlanItemPaid: async (_u, p) => ({
+            ok: true,
+            id: p.itemId ?? "i-new",
+            name: p.itemName ?? "Item",
+            paid: p.paid ?? true,
+          }),
+          deletePlanItem: async () => ({ ok: true, id: "i-new", name: "Item" }),
+          deletePlanGroup: async () => ({ ok: true, id: "g-new", name: "Grupo" }),
+          addPlanIncome: async (_u, p) => ({
+            ok: true,
+            id: "inc-new",
+            description: p.description ?? "Renda",
+            amount: p.amount,
+            totalSalary: p.amount,
+          }),
+        },
+      },
+    );
+    expect(createConfirmed.ok).toBe(true);
+    expect(createConfirmed.card?.kind).toBe("plan_action");
+    expect(createConfirmed.output).toContain("Netflix");
   });
 });

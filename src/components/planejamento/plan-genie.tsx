@@ -18,6 +18,13 @@ import { answer, findItem, findItems, guessType, money, plain, termAnswer, type 
 import { asksExample, termById, termExample } from "@/lib/glossary";
 import type { ExpenseGroup, ExpenseItem } from "@/components/planejamento/group-section";
 import type { PlanIncome } from "@/components/planejamento/income-dialog";
+import {
+  deleteAgentThreadRemote,
+  isUnifiedAgentEnabled,
+  migrateLegacyStorageThread,
+  streamAgentChat,
+} from "@/lib/ai/agent-client";
+import type { AgentAction, AgentCard } from "@/lib/ai/agent-sse";
 
 type Msg =
   | { id: string; role: "user"; text: string }
@@ -50,6 +57,17 @@ type Msg =
   | {
       id: string; role: "web"; query: string; answer: string; sources: { title: string; url: string }[];
       learned?: boolean; knowledgeId?: number; vote?: "up" | "down";
+    }
+  | {
+      id: string;
+      role: "agent";
+      text: string;
+      question: string;
+      cards: AgentCard[];
+      actions: AgentAction[];
+      runId?: number | null;
+      vote?: "up" | "down";
+      confirmDone?: boolean;
     }
   | { id: string; role: "error"; text: string };
 
@@ -181,10 +199,13 @@ export function PlanGenie(props: Props) {
   const { userId, month, monthLabel, salary, groups, items, incomes, colors, reloadGroups, reloadItems, onIncomes } = props;
   const { cdiAnual } = useMarketRates();
   const reduced = useReducedMotion();
+  const agentEnabled = isUnifiedAgentEnabled();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [keypad, setKeypad] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [statusLabel, setStatusLabel] = useState<string | null>(null);
+  const [agentThreadId, setAgentThreadId] = useState<string | undefined>(undefined);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [last, setLast] = useState<{ label: string; value: string; raw: number } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -212,6 +233,8 @@ export function PlanGenie(props: Props) {
 
   // Conversa e combinados salvos no navegador, por pessoa e mês; Desfazer e confirmações não sobrevivem à recarga.
   const storeKey = `muvo-genio:${userId}:${month}`;
+  const threadStoreKey = `muvo-genio-thread:${userId}`;
+  const migratedStoreKey = `muvo-genio-migrated:${userId}:${month}`;
   const [hydratedKey, setHydratedKey] = useState<string | null>(null);
   useEffect(() => {
     let saved: { msgs?: Msg[]; session?: Partial<Session>; mem?: Partial<Memory>; pending?: Pending | null } | null = null;
@@ -220,7 +243,28 @@ export function PlanGenie(props: Props) {
     setSession({ ...NO_SESSION, ...saved?.session });
     mem.current = { target: null, batch: [], group: null, last: null, ...saved?.mem, income: null, recent: null };
     setPending(saved?.pending ?? null);
+    let savedThread: string | undefined;
+    try { savedThread = localStorage.getItem(threadStoreKey) ?? undefined; } catch { savedThread = undefined; }
+    if (savedThread) setAgentThreadId(savedThread);
     setHydratedKey(storeKey);
+
+    if (agentEnabled) {
+      void migrateLegacyStorageThread({
+        surface: "planejamento",
+        threadId: savedThread,
+        month,
+        legacyPending: saved?.pending ?? undefined,
+        migrationFlagKey: migratedStoreKey,
+      }).then((res) => {
+        if (res.threadId) {
+          setAgentThreadId(res.threadId);
+          try { localStorage.setItem(threadStoreKey, res.threadId); } catch { /* ignore */ }
+        }
+        if (res.migrated) {
+          setPending(null);
+        }
+      });
+    }
   }, [storeKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (hydratedKey !== storeKey) return;
@@ -231,6 +275,11 @@ export function PlanGenie(props: Props) {
   }, [msgs, session, pending, hydratedKey, storeKey]);
 
   function clearChat() {
+    if (agentEnabled && agentThreadId) {
+      void deleteAgentThreadRemote(agentThreadId);
+      setAgentThreadId(undefined);
+      try { localStorage.removeItem(threadStoreKey); } catch { /* ignore */ }
+    }
     setMsgs([]);
     setPending(null);
     setLast(null);
@@ -929,10 +978,132 @@ export function PlanGenie(props: Props) {
     }
   }
 
+  async function sendViaAgent(
+    text: string,
+    opts?: { confirmAction?: { approved: boolean; actionId?: string }; silentUser?: boolean; sourceMsgId?: string },
+  ) {
+    if (opts?.sourceMsgId) {
+      patch(opts.sourceMsgId, { confirmDone: true } as Partial<Msg>);
+    }
+    if (!opts?.silentUser) {
+      push({ id: uid(), role: "user", text });
+    }
+    setBusy(true);
+    setStatusLabel("Analisando pedido…");
+    const agentMsgId = uid();
+    let created = false;
+    let accText = "";
+    const cards: AgentCard[] = [];
+    const actions: AgentAction[] = [];
+
+    const upsertAgent = (extra?: Partial<Extract<Msg, { role: "agent" }>>) => {
+      setMsgs((prev) => {
+        const nextMsg: Msg = {
+          id: agentMsgId,
+          role: "agent",
+          text: accText,
+          question: text,
+          cards: [...cards],
+          actions: [...actions],
+          ...extra,
+        };
+        if (!created) {
+          created = true;
+          return [...prev, nextMsg];
+        }
+        return prev.map((m) => (m.id === agentMsgId ? nextMsg : m));
+      });
+    };
+
+    try {
+      const res = await streamAgentChat({
+        message: text,
+        threadId: agentThreadId,
+        surface: "planejamento",
+        pageContext: {
+          month,
+          monthLabel,
+          salary,
+          focusGroup: sessionRef.current.group,
+        },
+        confirmAction: opts?.confirmAction,
+        onStatus: (st) => setStatusLabel(st.label),
+        onCard: (c) => {
+          cards.push(c);
+          upsertAgent();
+        },
+        onAction: (a) => {
+          actions.push(a);
+          upsertAgent();
+        },
+        onDelta: (_chunk, acc) => {
+          accText = acc;
+          upsertAgent();
+        },
+      });
+      if (res.done?.threadId && res.done.threadId !== agentThreadId) {
+        setAgentThreadId(res.done.threadId);
+        try { localStorage.setItem(threadStoreKey, res.done.threadId); } catch { /* ignore */ }
+      }
+      accText = res.reply;
+      upsertAgent({
+        runId: res.done?.runId ?? null,
+        cards: res.cards,
+        actions: res.actions,
+      });
+
+      if (res.done?.planMutated) {
+        await Promise.all([
+          reloadGroups(),
+          reloadItems(),
+          fetch(`/api/plan-income?month=${encodeURIComponent(month)}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d: { incomes?: PlanIncome[] } | null) => {
+              if (Array.isArray(d?.incomes)) onIncomes(d.incomes);
+            })
+            .catch(() => {}),
+        ]);
+      }
+    } catch (err) {
+      push({ id: uid(), role: "error", text: err instanceof Error ? err.message : "Algo deu errado. Tente de novo." });
+    } finally {
+      setStatusLabel(null);
+      setBusy(false);
+    }
+  }
+
+  function voteAgent(msg: Extract<Msg, { role: "agent" }>, vote: "up" | "down") {
+    if (msg.vote) return;
+    patch(msg.id, { vote } as Partial<Msg>);
+    void fetch("/api/bot/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: vote,
+        question: msg.question,
+        answer: msg.text,
+        ...(msg.runId ? { runId: msg.runId } : {}),
+      }),
+    }).catch(() => {});
+  }
+
   async function send(raw?: string) {
     const text = withLast(raw ?? input);
     if (!text || busy) return;
     setInput("");
+    if (agentEnabled) {
+      const quickCmd = parseGenie(text, groupNames, cdiAnual);
+      if (quickCmd.kind === "calc") {
+        push({ id: uid(), role: "user", text });
+        const ans = answer(quickCmd, snapshot, cdiAnual);
+        if (ans) {
+          showAnswer(ans);
+          return;
+        }
+      }
+      await sendViaAgent(text);
+      return;
+    }
     push({ id: uid(), role: "user", text });
     setBusy(true);
     try {
@@ -1207,6 +1378,14 @@ export function PlanGenie(props: Props) {
                       onForget={forget}
                       onChip={(c) => send(c)}
                       onVote={voteWeb}
+                      onAgentConfirm={(m, approved, actionId) =>
+                        void sendViaAgent(approved ? "Confirmar" : "Cancelar", {
+                          confirmAction: { approved, actionId },
+                          silentUser: true,
+                          sourceMsgId: m.id,
+                        })
+                      }
+                      onAgentVote={voteAgent}
                     />
                   </motion.div>
                 ))
@@ -1214,7 +1393,7 @@ export function PlanGenie(props: Props) {
               {busy && (
                 <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  Calculando…
+                  {statusLabel ?? "Calculando…"}
                 </div>
               )}
             </div>
@@ -1378,9 +1557,11 @@ export function PlanGenie(props: Props) {
 }
 
 function MessageView({
-  msg, groups, busy, active, onPick, onPickItem, onCancel, onCancelPickItem, onReal, onUndo, onConfirm, onForget, onChip, onVote,
+  msg, groups, busy, active, onPick, onPickItem, onCancel, onCancelPickItem, onReal, onUndo, onConfirm, onForget, onChip, onVote, onAgentConfirm, onAgentVote,
 }: {
   onVote: (m: Extract<Msg, { role: "web" }>, vote: "up" | "down") => void;
+  onAgentConfirm: (m: Extract<Msg, { role: "agent" }>, approved: boolean, actionId?: string) => void;
+  onAgentVote: (m: Extract<Msg, { role: "agent" }>, vote: "up" | "down") => void;
   onForget: (m: Extract<Msg, { role: "learned" }>) => void;
   onReal: (m: Extract<Msg, { role: "realAsk" }>, choice: "these" | "always" | "no") => void;
   msg: Msg;
@@ -1745,6 +1926,106 @@ function MessageView({
               </button>
             </div>
           )}
+        </div>
+      );
+
+    case "agent":
+      return (
+        <div className="rounded-2xl border px-3.5 py-3 space-y-2.5">
+          {msg.text && <p className="whitespace-pre-line text-sm leading-relaxed [overflow-wrap:anywhere]">{msg.text}</p>}
+          {msg.cards.map((c) => (
+            <div key={c.id} className="rounded-xl border bg-muted/30 px-3 py-2.5">
+              <p className="text-xs font-semibold">{c.title}</p>
+              {c.value && <p className="mt-0.5 font-display text-xl font-black tabular-nums">{c.value}</p>}
+              {c.lines && c.lines.length > 0 && (
+                <dl className="mt-1.5 space-y-1 border-t pt-1.5 text-xs">
+                  {c.lines.map((l, idx) => (
+                    <div key={idx} className="flex items-baseline justify-between gap-2">
+                      <dt className="text-muted-foreground">{l.label}</dt>
+                      <dd className="font-semibold tabular-nums">{l.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              {c.note && <p className="mt-1.5 text-[11px] text-muted-foreground">{c.note}</p>}
+            </div>
+          ))}
+          {msg.actions.length > 0 && !msg.confirmDone && (
+            <div className="flex flex-wrap gap-1.5">
+              {msg.actions.map((act, idx) => {
+                if (act.kind === "confirm") {
+                  const approved = Boolean(act.payload?.approved);
+                  const actionId = typeof act.payload?.actionId === "string" ? act.payload.actionId : undefined;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onAgentConfirm(msg, approved, actionId)}
+                      className={cn(
+                        "inline-flex min-h-9 items-center rounded-full px-3.5 text-xs font-semibold transition-colors disabled:opacity-50",
+                        approved ? "bg-foreground text-background hover:opacity-90" : "border hover:bg-muted",
+                      )}
+                    >
+                      {act.label}
+                    </button>
+                  );
+                }
+                if (act.kind === "navigate" && act.href) {
+                  return (
+                    <a
+                      key={idx}
+                      href={act.href}
+                      className="inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-xs font-semibold hover:bg-muted"
+                    >
+                      {act.label}
+                      <ExternalLink className="h-3 w-3" aria-hidden />
+                    </a>
+                  );
+                }
+                const chipText = typeof act.payload?.message === "string" ? act.payload.message : act.label;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onChip(chipText)}
+                    className="min-h-9 rounded-full border px-3 text-xs font-semibold transition-colors hover:bg-muted disabled:opacity-50"
+                  >
+                    {act.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex items-center justify-end gap-1.5 pt-0.5">
+            {msg.vote ? (
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {msg.vote === "up" ? "Obrigado pelo retorno!" : "Obrigado, vamos melhorar essa resposta."}
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onAgentVote(msg, "up")}
+                  aria-label="Resposta útil"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                >
+                  <ThumbsUp className="h-3.5 w-3.5" aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onAgentVote(msg, "down")}
+                  aria-label="Resposta não ajudou"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                >
+                  <ThumbsDown className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </>
+            )}
+          </div>
         </div>
       );
 

@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   recordBotFeedback: vi.fn(),
   ensureAgentThread: vi.fn(),
   recordAgentRun: vi.fn(),
+  setThreadPendingTask: vi.fn(),
+  loadPlanSnapshotForUser: vi.fn(),
   runAgentGraph: vi.fn(),
   sql: vi.fn(),
 }));
@@ -28,6 +30,11 @@ vi.mock("@/lib/bot-schema", () => ({
 vi.mock("@/lib/server/agent-schema", () => ({
   ensureAgentThread: mocks.ensureAgentThread,
   recordAgentRun: mocks.recordAgentRun,
+  setThreadPendingTask: mocks.setThreadPendingTask,
+}));
+
+vi.mock("@/lib/server/plan-agent-actions", () => ({
+  loadPlanSnapshotForUser: mocks.loadPlanSnapshotForUser,
 }));
 
 vi.mock("@/lib/ai/agent-graph", () => ({
@@ -52,6 +59,7 @@ describe("POST /api/agent/chat", () => {
     mocks.recordBotFeedback.mockResolvedValue(77);
     mocks.ensureAgentThread.mockResolvedValue({ ok: true, isNew: true });
     mocks.recordAgentRun.mockResolvedValue(91);
+    mocks.setThreadPendingTask.mockResolvedValue(undefined);
     mocks.sql.mockResolvedValue([{ name: "Maria Oliveira" }]);
   });
 
@@ -165,6 +173,51 @@ describe("POST /api/agent/chat", () => {
         feedbackId: 77,
         status: "offline",
         layer: "offline_fallback",
+      }),
+    );
+  });
+
+  it("aceita confirmAction sem message e propaga pendingConfirm e planMutated no done", async () => {
+    mocks.runAgentGraph.mockResolvedValueOnce({
+      route: "deterministic",
+      layer: "genie_confirm",
+      reply: "Pronto! Netflix (R$ 55,00) adicionado.",
+      cards: [{ id: "c-ok", kind: "plan_action", title: "Netflix adicionado" }],
+      actions: [],
+      toolsUsed: [{ name: "create_plan_item", risk: "write_confirm", ok: true, durationMs: 12 }],
+      tokensIn: 0,
+      tokensOut: 0,
+      provider: null,
+      model: null,
+      estimatedCostUsd: 0,
+      status: "ok",
+      error: null,
+      messages: [],
+      pendingTask: null,
+      pendingConfirm: null,
+      planMutated: true,
+    });
+
+    const req = new Request("http://localhost/api/agent/chat", {
+      method: "POST",
+      body: JSON.stringify({
+        surface: "planejamento",
+        threadId: "th-conf",
+        confirmAction: { approved: true, actionId: "act-1" },
+        pageContext: { month: "2026-12" },
+        stream: false,
+      }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { status: string; planMutated: boolean };
+    expect(json.status).toBe("ok");
+    expect(json.planMutated).toBe(true);
+    expect(mocks.runAgentGraph).toHaveBeenCalledWith(
+      expect.objectContaining({ surface: "planejamento", threadId: "th-conf" }),
+      expect.objectContaining({
+        confirmAction: { approved: true, actionId: "act-1" },
+        pageContext: { month: "2026-12" },
       }),
     );
   });

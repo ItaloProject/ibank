@@ -17,6 +17,7 @@ import {
   type AnalysisPayload,
   type BotAction,
 } from "@/lib/plan-view";
+import type { AgentAction, AgentCard } from "@/lib/ai/agent-sse";
 
 export type BotPortfolioContext = {
   /** Nota do plano de rebalanceamento; null enquanto o servidor calcula. */
@@ -58,7 +59,18 @@ export type Block =
 
 export type Msg =
   | { id: string; role: "user"; text: string }
-  | { id: string; role: "bot"; blocks: Block[]; followups?: Intent[]; ai?: string; q?: string; rated?: "up" | "down" };
+  | {
+      id: string;
+      role: "bot";
+      blocks: Block[];
+      followups?: Intent[];
+      ai?: string;
+      q?: string;
+      rated?: "up" | "down";
+      runId?: number | null;
+      agentCards?: AgentCard[];
+      agentActions?: AgentAction[];
+    };
 
 export const FII_FALLBACK = [
   { ticker: "MXRF11", tipo: "Recebíveis", dyMensalPct: 1.1, price: null as number | null, perfil: "Alto rendimento, liquidez", risco: "Médio", source: "estimado" },

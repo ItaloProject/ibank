@@ -4,12 +4,14 @@ import { z } from "zod";
 import { runAgentGraph } from "@/lib/ai/agent-graph";
 import { formatSseEvent, type AgentSurface } from "@/lib/ai/agent-sse";
 import { firstName, redactPii } from "@/lib/ai/pii";
+import { buildLegacyPendingMigration, parsePendingTask, type PendingTask } from "@/lib/ai/slots";
 import { feedbackText } from "@/lib/bot-feedback";
 import { consumeDailyQuota, recordBotFeedback } from "@/lib/bot-schema";
 import sql from "@/lib/db";
 import { limitar } from "@/lib/rate-limit";
-import { ensureAgentThread, recordAgentRun } from "@/lib/server/agent-schema";
+import { ensureAgentThread, recordAgentRun, setThreadPendingTask } from "@/lib/server/agent-schema";
 import { requireBotUser } from "@/lib/server/bot-auth";
+import { loadPlanSnapshotForUser } from "@/lib/server/plan-agent-actions";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -28,6 +30,15 @@ const BodySchema = z.object({
   threadId: z.string().trim().min(4).max(120).optional(),
   surface: z.enum(["investimentos", "planejamento", "whatsapp", "voz"]).optional(),
   stream: z.boolean().optional(),
+  pageContext: z.record(z.string(), z.unknown()).optional(),
+  confirmAction: z
+    .object({
+      approved: z.boolean(),
+      actionId: z.string().trim().max(120).optional(),
+    })
+    .optional(),
+  discardPending: z.boolean().optional(),
+  pendingTaskMigration: z.unknown().optional(),
 });
 
 function splitDeltas(text: string): string[] {
@@ -62,7 +73,7 @@ export async function POST(request: Request) {
   const question =
     parsed.data.message ??
     [...(parsed.data.messages ?? [])].reverse().find((m) => m.role === "user")?.content ??
-    "";
+    (parsed.data.confirmAction ? (parsed.data.confirmAction.approved ? "confirmar" : "cancelar") : "");
   if (!question) {
     return NextResponse.json({ error: "Mensagem vazia." }, { status: 400 });
   }
@@ -81,6 +92,20 @@ export async function POST(request: Request) {
   const ownership = await ensureAgentThread(threadId, auth.userId, surface, redactPii(question));
   if (!ownership.ok) {
     return NextResponse.json({ error: "Thread não encontrada ou sem permissão." }, { status: 403 });
+  }
+
+  let pendingTaskOverride: PendingTask | null | undefined;
+  if (parsed.data.discardPending) {
+    pendingTaskOverride = null;
+  } else if (parsed.data.pendingTaskMigration) {
+    const month =
+      typeof parsed.data.pageContext?.month === "string"
+        ? parsed.data.pageContext.month
+        : new Date().toISOString().slice(0, 7);
+    pendingTaskOverride =
+      parsePendingTask(parsed.data.pendingTaskMigration) ??
+      buildLegacyPendingMigration(parsed.data.pendingTaskMigration, { month, surface }) ??
+      undefined;
   }
 
   const userRows = await sql`SELECT name FROM app_users WHERE user_id = ${auth.userId} LIMIT 1`;
@@ -158,8 +183,13 @@ export async function POST(request: Request) {
         userFirstName: firstName(fullName),
         userFullName: fullName,
         canRunLlm,
+        getPlanSnapshot: loadPlanSnapshotForUser,
+        pageContext: parsed.data.pageContext ?? null,
+        confirmAction: parsed.data.confirmAction ?? null,
+        ...(pendingTaskOverride !== undefined ? { pendingTaskOverride } : {}),
       },
     );
+    await setThreadPendingTask(threadId, auth.userId, result.pendingTask ?? null).catch(() => {});
     const latencyMs = Date.now() - t0;
     const runId = await persistRun({
       route: result.route,
@@ -186,6 +216,9 @@ export async function POST(request: Request) {
       actions: result.actions,
       status: result.status,
       offline: result.status === "offline",
+      pendingTask: result.pendingTask ?? null,
+      pendingConfirm: result.pendingConfirm ?? null,
+      planMutated: Boolean(result.planMutated),
     });
   }
 
@@ -208,11 +241,16 @@ export async function POST(request: Request) {
             userFirstName: firstName(fullName),
             userFullName: fullName,
             canRunLlm,
+            getPlanSnapshot: loadPlanSnapshotForUser,
+            pageContext: parsed.data.pageContext ?? null,
+            confirmAction: parsed.data.confirmAction ?? null,
+            ...(pendingTaskOverride !== undefined ? { pendingTaskOverride } : {}),
             onStatus: (stage, label, tool) => {
               send({ event: "status", data: { stage, label, ...(tool ? { tool } : {}) } });
             },
           },
         );
+        await setThreadPendingTask(threadId, auth.userId, result.pendingTask ?? null).catch(() => {});
 
         for (const card of result.cards) {
           send({ event: "card", data: card });
@@ -248,6 +286,9 @@ export async function POST(request: Request) {
             layer: result.layer,
             status: result.status,
             offline: result.status === "offline",
+            pendingTask: result.pendingTask ?? null,
+            pendingConfirm: result.pendingConfirm ?? null,
+            planMutated: Boolean(result.planMutated),
           },
         });
       } catch (err) {

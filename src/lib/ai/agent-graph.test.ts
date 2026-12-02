@@ -255,7 +255,7 @@ describe("runAgentGraph (roteamento híbrido + LangGraph)", () => {
     expect(r2.pendingTask?.taskType).toBe("create_plan_item");
     expect(r2.actions.some((a) => a.label.startsWith("Retomar:"))).toBe(true);
 
-    // Turno 3: usuário retoma e responde o valor
+    // Turno 3: usuário retoma e responde o valor -> entra em interrupt aguardando confirmação
     const r3 = await runAgentGraph(
       {
         userId: "u-slot",
@@ -278,8 +278,81 @@ describe("runAgentGraph (roteamento híbrido + LangGraph)", () => {
     );
 
     expect(r3.pendingTask).toBeNull();
+    expect(r3.status).toBe("interrupt");
+    expect(r3.pendingConfirm).not.toBeNull();
     expect(r3.cards[0]?.kind).toBe("plan_action");
+    expect(r3.actions.some((a) => a.kind === "confirm" && a.payload?.approved === true)).toBe(true);
     expect(r3.reply).toContain("Netflix");
+
+    // Turno 3b: usuário confirma pelo card -> executa mutação
+    const r3b = await runAgentGraph(
+      {
+        userId: "u-slot",
+        threadId: "t-slot-1",
+        surface: "planejamento",
+        question: "confirmar",
+      },
+      {
+        checkpointer: saver,
+        getRates: mockRates,
+        confirmAction: { approved: true },
+        toolRunner: {
+          definitions: [],
+          riskOf: () => "write_confirm",
+          execute: async (name) => ({
+            ok: true,
+            output: JSON.stringify({ ok: true, id: "item-1", tool: name }),
+            card: { id: "c-done", kind: "plan_action", title: "Netflix criado" },
+          }),
+        },
+        nowMs: t0 + 25_000,
+      },
+    );
+    expect(r3b.status).toBe("ok");
+    expect(r3b.planMutated).toBe(true);
+    expect(r3b.pendingConfirm).toBeNull();
+
+    // Novo fluxo para testar cancelamento do interrupt
+    const rCancel1 = await runAgentGraph(
+      {
+        userId: "u-slot",
+        threadId: "t-slot-cancel",
+        surface: "planejamento",
+        question: "adicionar academia 120",
+      },
+      {
+        checkpointer: saver,
+        getRates: mockRates,
+        getPlanSnapshot: async () => ({
+          month: "2026-12",
+          monthLabel: "dezembro de 2026",
+          salary: 8000,
+          groups: [{ id: "g1", name: "Saúde" }],
+          items: [],
+        }),
+        nowMs: t0,
+      },
+    );
+    expect(rCancel1.status).toBe("interrupt");
+
+    const rCancel2 = await runAgentGraph(
+      {
+        userId: "u-slot",
+        threadId: "t-slot-cancel",
+        surface: "planejamento",
+        question: "cancelar",
+      },
+      {
+        checkpointer: saver,
+        getRates: mockRates,
+        confirmAction: { approved: false },
+        nowMs: t0 + 5_000,
+      },
+    );
+    expect(rCancel2.status).toBe("ok");
+    expect(rCancel2.planMutated).toBe(false);
+    expect(rCancel2.pendingConfirm).toBeNull();
+    expect(rCancel2.reply).toContain("não apliquei");
 
     // Novo fluxo para testar expiração após 24h
     const r4 = await runAgentGraph(

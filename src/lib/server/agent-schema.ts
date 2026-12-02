@@ -199,6 +199,34 @@ export async function setThreadPendingTask(
   `;
 }
 
+/** Lê uma thread específica somente se pertencer ao usuário autenticado. */
+export async function getAgentThreadForUser(
+  threadId: string,
+  userId: string,
+): Promise<{ threadId: string; surface: string; pendingTask: PendingTask | null; lastMessageAt: string } | null> {
+  await ensureAgentSchema();
+  const rows = await sql`
+    SELECT thread_id, surface, pending_task, last_message_at
+    FROM agent_threads
+    WHERE thread_id = ${threadId} AND user_id = ${userId}
+    LIMIT 1
+  `;
+  if (rows.length === 0) return null;
+  const r = rows[0];
+  const pending = parsePendingTask(r.pending_task);
+  if (r.pending_task && !pending) {
+    await sql`
+      UPDATE agent_threads SET pending_task = NULL WHERE thread_id = ${threadId} AND user_id = ${userId}
+    `.catch(() => {});
+  }
+  return {
+    threadId: String(r.thread_id),
+    surface: String(r.surface),
+    pendingTask: pending,
+    lastMessageAt: new Date(r.last_message_at as string | Date).toISOString(),
+  };
+}
+
 /** Apaga a thread do usuário (inclusive checkpoints em cascata) ao limpar a conversa. */
 export async function deleteAgentThread(threadId: string, userId: string): Promise<boolean> {
   await ensureAgentSchema();

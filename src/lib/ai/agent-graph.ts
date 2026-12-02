@@ -1,4 +1,5 @@
-import { Annotation, END, START, StateGraph, type BaseCheckpointSaver } from "@langchain/langgraph";
+import { randomUUID } from "node:crypto";
+import { Annotation, Command, END, interrupt, START, StateGraph, type BaseCheckpointSaver } from "@langchain/langgraph";
 import type { AgentAction, AgentCard, AgentStatusStage, AgentSurface } from "@/lib/ai/agent-sse";
 import { PostgresCheckpointSaver } from "@/lib/ai/checkpointer";
 import { complianceRefusal, marketRateReply } from "@/lib/ai/knowledge";
@@ -40,6 +41,15 @@ export type AgentTurnRecord = {
   ts?: string;
 };
 
+export type PendingMutation = {
+  id: string;
+  tool: string;
+  input: Record<string, unknown>;
+  title: string;
+  summary: string;
+  card: AgentCard;
+};
+
 const AgentStateAnnotation = Annotation.Root({
   userId: Annotation<string>,
   threadId: Annotation<string>,
@@ -74,6 +84,14 @@ const AgentStateAnnotation = Annotation.Root({
     reducer: (_prev, next) => next ?? null,
     default: () => null,
   }),
+  pendingMutations: Annotation<PendingMutation[]>({
+    reducer: (_prev, next) => next ?? [],
+    default: () => [],
+  }),
+  planMutated: Annotation<boolean>({
+    reducer: (_prev, next) => Boolean(next),
+    default: () => false,
+  }),
 });
 
 export type AgentGraphState = typeof AgentStateAnnotation.State;
@@ -84,10 +102,12 @@ export type AgentToolRunner = {
   execute: (
     name: string,
     input: unknown,
+    opts?: { confirmed?: boolean },
   ) => Promise<{
     output: string;
     ok: boolean;
     blocked?: boolean;
+    requiresConfirmation?: boolean;
     card?: AgentCard;
     action?: AgentAction;
   }>;
@@ -98,7 +118,7 @@ export type AgentGraphDeps = {
   onStatus?: (stage: AgentStatusStage, label: string, tool?: string) => void;
   getRates?: () => Promise<MarketRates | null>;
   getSnapshot?: (userId: string) => Promise<UserSnapshot>;
-  getPlanSnapshot?: (userId: string) => Promise<PlanSnapshot | null>;
+  getPlanSnapshot?: (userId: string, month?: string) => Promise<PlanSnapshot | null>;
   userFirstName?: string;
   userFullName?: string;
   toolRunner?: AgentToolRunner;
@@ -107,17 +127,39 @@ export type AgentGraphDeps = {
   canRunLlm?: () => Promise<{ allowed: boolean; reason?: string }>;
   /** Override explícito de pendência (ex.: migração de localStorage ou descarte). */
   pendingTaskOverride?: PendingTask | null;
+  /** Contexto da tela atual (aba, mês do planejamento, grupo em foco). */
+  pageContext?: Record<string, unknown> | null;
+  /** Resposta explícita de confirmação/cancelamento de um `interrupt` aberto. */
+  confirmAction?: { approved: boolean; actionId?: string } | null;
   /** Timestamp atual injetável para testes determinísticos de expiração. */
   nowMs?: number;
 };
 
-export function buildMuvoSystemPrompt(surface: AgentSurface, name?: string): string {
+export function buildMuvoSystemPrompt(
+  surface: AgentSurface,
+  name?: string,
+  pageContext?: Record<string, unknown> | null,
+): string {
   const nome = firstName(name);
   const saudacaoNome = nome ? `Você está falando com ${nome}.` : "";
+  const screenMode =
+    surface === "planejamento"
+      ? "Modo Planejamento (Muvo Gênio): ajude com orçamento mensal, lançamentos, receitas e compras parceladas. Toda escrita no planejamento exige confirmação do usuário."
+      : surface === "whatsapp"
+        ? "Modo WhatsApp: respostas bem curtas e diretas em texto simples."
+        : surface === "voz"
+          ? "Modo Voz: frases curtas, naturais e fáceis de ouvir."
+          : "Modo Investimentos: ajude com carteira, metas, reserva, taxas oficiais e simulações.";
+  const ctxSummary = pageContext && Object.keys(pageContext).length > 0
+    ? `Contexto atual da tela: ${JSON.stringify(pageContext).slice(0, 400)}`
+    : "";
+
   return [
     `Você é o Muvo (persona v${PERSONA_VERSION}), um parceiro financeiro calmo, direto e confiável em português do Brasil.`,
     saudacaoNome,
     `Superfície atual: ${surface}.`,
+    screenMode,
+    ctxSummary,
     "Regras de ouro:",
     "1. Conclusão primeiro (1 frase com o número ou resposta principal), depois até 3 pontos curtos e no máximo 1 próximo passo opcional.",
     "2. Cálculos financeiros, projeções e valores da carteira SEMPRE vêm das ferramentas disponíveis; nunca invente nem calcule juros de cabeça.",
@@ -203,6 +245,384 @@ function buildEscapeActions(task: PendingTask): AgentAction[] {
     { label: `Retomar: ${describePendingTask(task)}`, kind: "chip", payload: { action: "resume_pending" } },
     { label: "Descartar pendência", kind: "chip", payload: { action: "discard_pending" } },
   ];
+}
+
+function buildConfirmActions(actionId: string): AgentAction[] {
+  return [
+    { label: "Confirmar", kind: "confirm", payload: { actionId, approved: true } },
+    { label: "Cancelar", kind: "confirm", payload: { actionId, approved: false } },
+  ];
+}
+
+function buildMutationsFromSlotTask(
+  task: PendingTask,
+  planSnap: PlanSnapshot,
+): { reply: string; cards: AgentCard[]; mutations: PendingMutation[] } | null {
+  const actionId = `act-${task.id}`;
+  switch (task.taskType) {
+    case "create_plan_item": {
+      const val = task.collectedSlots.value ?? 0;
+      const group = task.collectedSlots.group ?? planSnap.groups[0]?.name ?? "Geral";
+      const name = task.collectedSlots.name ?? "Novo item";
+      const month = task.collectedSlots.month ?? planSnap.month;
+      const card: AgentCard = {
+        id: `plan-create-${task.id}`,
+        kind: "plan_action",
+        title: "Confirmar criação no planejamento",
+        value: fmtBrl(val),
+        lines: [
+          { label: "Item", value: name },
+          { label: "Grupo", value: group },
+          { label: "Mês", value: month },
+        ],
+        note: "Só salva no seu planejamento depois da sua confirmação.",
+      };
+      return {
+        reply: `Confirma criar **${name}** (${fmtBrl(val)}) em **${group}**?`,
+        cards: [card],
+        mutations: [
+          {
+            id: actionId,
+            tool: "create_plan_item",
+            input: {
+              mes: month,
+              grupo: group,
+              nome: name,
+              ...(task.collectedSlots.type ? { tipo: task.collectedSlots.type } : {}),
+              planejado: val,
+              pago: task.collectedSlots.paid,
+            },
+            title: card.title,
+            summary: `${name} (${fmtBrl(val)}) em ${group}`,
+            card,
+          },
+        ],
+      };
+    }
+    case "spend_plan_item": {
+      const val = task.collectedSlots.value ?? 0;
+      const item = task.collectedSlots.name ?? "item";
+      const month = task.collectedSlots.month ?? planSnap.month;
+      const matched = findItems(item, planSnap.items)[0];
+      const tool = matched ? "update_plan_item" : "create_plan_item";
+      const input = matched
+        ? { mes: month, item_id: matched.id, nome: matched.name, somar_gasto: val, pago: true }
+        : {
+            mes: month,
+            grupo: task.collectedSlots.group ?? planSnap.groups[0]?.name ?? "Geral",
+            nome: item,
+            planejado: val,
+            gasto_real: val,
+            pago: true,
+          };
+      const card: AgentCard = {
+        id: `plan-spend-${task.id}`,
+        kind: "plan_action",
+        title: "Confirmar lançamento de gasto",
+        value: fmtBrl(val),
+        lines: [{ label: "Item", value: matched?.name ?? item }, { label: "Mês", value: month }],
+        note: "Só salva depois da sua confirmação.",
+      };
+      return {
+        reply: `Confirma registrar gasto de **${fmtBrl(val)}** em **${matched?.name ?? item}**?`,
+        cards: [card],
+        mutations: [{ id: actionId, tool, input, title: card.title, summary: `${fmtBrl(val)} em ${matched?.name ?? item}`, card }],
+      };
+    }
+    case "mark_plan_item_paid": {
+      const item = task.collectedSlots.name ?? "item";
+      const val = task.collectedSlots.value;
+      const month = task.collectedSlots.month ?? planSnap.month;
+      const card: AgentCard = {
+        id: `plan-paid-${task.id}`,
+        kind: "plan_action",
+        title: "Confirmar pagamento",
+        ...(val ? { value: fmtBrl(val) } : {}),
+        lines: [{ label: "Item", value: item }],
+      };
+      return {
+        reply: `Confirma marcar **${item}**${val ? ` (${fmtBrl(val)})` : ""} como pago?`,
+        cards: [card],
+        mutations: [
+          {
+            id: actionId,
+            tool: "mark_plan_item_paid",
+            input: {
+              mes: month,
+              ...(task.collectedSlots.itemId ? { item_id: task.collectedSlots.itemId } : {}),
+              nome: item,
+              pago: true,
+              ...(val ? { gasto_real: val } : {}),
+            },
+            title: card.title,
+            summary: `Marcar ${item} como pago`,
+            card,
+          },
+        ],
+      };
+    }
+    case "create_plan_group": {
+      const names = task.collectedSlots.names;
+      const card: AgentCard = {
+        id: `plan-group-${task.id}`,
+        kind: "plan_action",
+        title: "Confirmar criação de grupo",
+        lines: [{ label: "Grupos", value: names.join(", ") }],
+      };
+      return {
+        reply: `Confirma criar o(s) grupo(s) **${names.join(", ")}**?`,
+        cards: [card],
+        mutations: [
+          {
+            id: actionId,
+            tool: "create_plan_group",
+            input: { nomes: names },
+            title: card.title,
+            summary: `Criar grupo(s): ${names.join(", ")}`,
+            card,
+          },
+        ],
+      };
+    }
+    case "add_plan_income": {
+      const val = task.collectedSlots.value ?? 0;
+      const desc = task.collectedSlots.description ?? "Renda extra";
+      const month = task.collectedSlots.month ?? planSnap.month;
+      const card: AgentCard = {
+        id: `plan-income-${task.id}`,
+        kind: "plan_action",
+        title: "Confirmar nova receita",
+        value: fmtBrl(val),
+        lines: [{ label: "Descrição", value: desc }, { label: "Mês", value: month }],
+      };
+      return {
+        reply: `Confirma adicionar receita de **${fmtBrl(val)}** (${desc})?`,
+        cards: [card],
+        mutations: [
+          {
+            id: actionId,
+            tool: "add_plan_income",
+            input: { mes: month, descricao: desc, valor: val },
+            title: card.title,
+            summary: `Receita ${desc}: ${fmtBrl(val)}`,
+            card,
+          },
+        ],
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+function buildMutationsFromPlanCommand(
+  cmd: ReturnType<typeof parseGenie>,
+  planSnap: PlanSnapshot,
+): { reply: string; cards: AgentCard[]; mutations: PendingMutation[] } | null {
+  const actionId = `act-${randomUUID().slice(0, 8)}`;
+  const month = planSnap.month;
+
+  if (cmd.kind === "addItems" && cmd.items.length > 0) {
+    const group = cmd.group ?? planSnap.groups[0]?.name ?? "Geral";
+    const total = cmd.items.reduce((s, i) => s + i.value, 0);
+    const lines = cmd.items.slice(0, 5).map((i) => ({ label: i.name, value: fmtBrl(i.value) }));
+    const card: AgentCard = {
+      id: `plan-add-${actionId}`,
+      kind: "plan_action",
+      title: cmd.items.length === 1 ? `Criar ${cmd.items[0].name}` : `Criar ${cmd.items.length} itens`,
+      value: fmtBrl(total),
+      lines: [...lines, { label: "Grupo", value: group }],
+      note: "Confirme para gravar no planejamento.",
+    };
+    return {
+      reply:
+        cmd.items.length === 1
+          ? `Confirma criar **${cmd.items[0].name}** (${fmtBrl(cmd.items[0].value)}) no grupo **${group}**?`
+          : `Confirma criar **${cmd.items.length} itens** (${fmtBrl(total)}) no grupo **${group}**?`,
+      cards: [card],
+      mutations: cmd.items.map((it, idx) => ({
+        id: `${actionId}-${idx}`,
+        tool: "create_plan_item",
+        input: {
+          mes: month,
+          grupo: group,
+          nome: it.name,
+          ...(it.type ? { tipo: it.type } : {}),
+          planejado: it.value,
+        },
+        title: card.title,
+        summary: `${it.name} (${fmtBrl(it.value)}) em ${group}`,
+        card,
+      })),
+    };
+  }
+
+  if (cmd.kind === "spend" && cmd.value != null) {
+    const val = cmd.value;
+    const groupObj = cmd.group
+      ? planSnap.groups.find((g) => g.name.toLowerCase() === cmd.group?.toLowerCase())
+      : undefined;
+    const hit = findItems(cmd.name, planSnap.items, groupObj?.id)[0];
+    const tool = hit ? "update_plan_item" : "create_plan_item";
+    const input = hit
+      ? { mes: month, item_id: hit.id, nome: hit.name, somar_gasto: val, pago: true }
+      : {
+          mes: month,
+          grupo: cmd.group ?? planSnap.groups[0]?.name ?? "Geral",
+          nome: cmd.name,
+          planejado: val,
+          gasto_real: val,
+          pago: true,
+        };
+    const label = hit?.name ?? cmd.name;
+    const card: AgentCard = {
+      id: `plan-spend-${actionId}`,
+      kind: "plan_action",
+      title: "Confirmar gasto",
+      value: fmtBrl(val),
+      lines: [{ label: "Item", value: label }, { label: "Mês", value: month }],
+    };
+    return {
+      reply: `Confirma registrar gasto de **${fmtBrl(val)}** em **${label}**?`,
+      cards: [card],
+      mutations: [{ id: actionId, tool, input, title: card.title, summary: `${fmtBrl(val)} em ${label}`, card }],
+    };
+  }
+
+  if (cmd.kind === "markPaid") {
+    const groupObj = cmd.group
+      ? planSnap.groups.find((g) => g.name.toLowerCase() === cmd.group?.toLowerCase())
+      : undefined;
+    const hits = findItems(cmd.name, planSnap.items, groupObj?.id);
+    if (hits.length === 1 || hits.some((h) => h.name.toLowerCase() === cmd.name.toLowerCase())) {
+      const hit = hits.find((h) => h.name.toLowerCase() === cmd.name.toLowerCase()) ?? hits[0];
+      const card: AgentCard = {
+        id: `plan-paid-${actionId}`,
+        kind: "plan_action",
+        title: "Confirmar pagamento",
+        ...(hit.planned > 0 ? { value: fmtBrl(hit.planned) } : {}),
+        lines: [{ label: "Item", value: hit.name }],
+      };
+      return {
+        reply: `Confirma marcar **${hit.name}** como pago?`,
+        cards: [card],
+        mutations: [
+          {
+            id: actionId,
+            tool: "mark_plan_item_paid",
+            input: { mes: month, item_id: hit.id, nome: hit.name, pago: true },
+            title: card.title,
+            summary: `Marcar ${hit.name} como pago`,
+            card,
+          },
+        ],
+      };
+    }
+  }
+
+  if (cmd.kind === "createGroups" && cmd.names.length > 0) {
+    const card: AgentCard = {
+      id: `plan-grp-${actionId}`,
+      kind: "plan_action",
+      title: "Confirmar criação de grupo(s)",
+      lines: [{ label: "Grupos", value: cmd.names.join(", ") }],
+    };
+    return {
+      reply: `Confirma criar o(s) grupo(s) **${cmd.names.join(", ")}**?`,
+      cards: [card],
+      mutations: [
+        {
+          id: actionId,
+          tool: "create_plan_group",
+          input: { nomes: cmd.names },
+          title: card.title,
+          summary: `Criar grupo(s): ${cmd.names.join(", ")}`,
+          card,
+        },
+      ],
+    };
+  }
+
+  if (cmd.kind === "addIncome") {
+    const desc = cmd.description ?? "Renda extra";
+    const card: AgentCard = {
+      id: `plan-inc-${actionId}`,
+      kind: "plan_action",
+      title: "Confirmar nova receita",
+      value: fmtBrl(cmd.value),
+      lines: [{ label: "Descrição", value: desc }, { label: "Mês", value: month }],
+    };
+    return {
+      reply: `Confirma adicionar receita de **${fmtBrl(cmd.value)}** (${desc})?`,
+      cards: [card],
+      mutations: [
+        {
+          id: actionId,
+          tool: "add_plan_income",
+          input: { mes: month, descricao: desc, valor: cmd.value },
+          title: card.title,
+          summary: `Receita ${desc}: ${fmtBrl(cmd.value)}`,
+          card,
+        },
+      ],
+    };
+  }
+
+  if (cmd.kind === "remove") {
+    if (cmd.what !== "group") {
+      const hit = findItems(cmd.target, planSnap.items)[0];
+      if (hit) {
+        const card: AgentCard = {
+          id: `plan-rem-${actionId}`,
+          kind: "plan_action",
+          title: "Confirmar exclusão de item",
+          lines: [{ label: "Item", value: hit.name }],
+        };
+        return {
+          reply: `Confirma remover **${hit.name}** do planejamento de ${month}?`,
+          cards: [card],
+          mutations: [
+            {
+              id: actionId,
+              tool: "delete_plan_item",
+              input: { mes: month, item_id: hit.id, nome: hit.name },
+              title: card.title,
+              summary: `Remover ${hit.name}`,
+              card,
+            },
+          ],
+        };
+      }
+    }
+    if (cmd.what !== "item") {
+      const hitGroup = planSnap.groups.find((g) => g.name.toLowerCase() === cmd.target.toLowerCase());
+      if (hitGroup) {
+        const card: AgentCard = {
+          id: `plan-remg-${actionId}`,
+          kind: "plan_action",
+          title: "Confirmar exclusão de grupo",
+          lines: [{ label: "Grupo", value: hitGroup.name }],
+          note: "Os itens dentro do grupo também serão removidos.",
+        };
+        return {
+          reply: `Confirma apagar o grupo **${hitGroup.name}** e seus itens?`,
+          cards: [card],
+          mutations: [
+            {
+              id: actionId,
+              tool: "delete_plan_group",
+              input: { grupo_id: hitGroup.id, nome: hitGroup.name },
+              title: card.title,
+              summary: `Remover grupo ${hitGroup.name}`,
+              card,
+            },
+          ],
+        };
+      }
+    }
+  }
+
+  return null;
 }
 
 function buildCompletedSlotSummary(task: PendingTask): {
@@ -499,12 +919,20 @@ export async function runAgentGraph(
   error: string | null;
   messages: AgentTurnRecord[];
   pendingTask: PendingTask | null;
+  pendingConfirm: { actionId: string; title: string; summary: string } | null;
+  planMutated: boolean;
 }> {
   const checkpointer = deps.checkpointer ?? new PostgresCheckpointSaver();
   const getRates = deps.getRates ?? (() => fetchMarketRates().catch(() => null));
   const getSnapshot = deps.getSnapshot ?? ((uid: string) => getCachedSnapshot(uid));
   const llmStep = deps.llmStep ?? stepAgentLlm;
   const llmIsOn = deps.isLlmEnabled ?? llmEnabled;
+  const requestedMonth =
+    typeof deps.pageContext?.month === "string"
+      ? deps.pageContext.month
+      : typeof deps.pageContext?.mes === "string"
+        ? deps.pageContext.mes
+        : undefined;
 
   let cachedRates: MarketRates | null | undefined;
   const loadRates = async () => {
@@ -542,7 +970,7 @@ export async function runAgentGraph(
       let planSnapCache: PlanSnapshot | null | undefined;
       const loadPlanSnap = async (): Promise<PlanSnapshot> => {
         if (planSnapCache !== undefined) return planSnapCache ?? EMPTY_PLAN;
-        planSnapCache = deps.getPlanSnapshot ? await deps.getPlanSnapshot(state.userId) : null;
+        planSnapCache = deps.getPlanSnapshot ? await deps.getPlanSnapshot(state.userId, requestedMonth) : null;
         return planSnapCache ?? EMPTY_PLAN;
       };
 
@@ -568,6 +996,8 @@ export async function runAgentGraph(
             status: "ok" as const,
             error: null,
             pendingToolCalls: [],
+            pendingMutations: [],
+            planMutated: false,
             pendingTask: activePending,
             escapedPending: null,
           };
@@ -596,6 +1026,8 @@ export async function runAgentGraph(
             status: "ok" as const,
             error: null,
             pendingToolCalls: [],
+            pendingMutations: [],
+            planMutated: false,
             pendingTask: null,
             escapedPending: null,
           };
@@ -621,6 +1053,8 @@ export async function runAgentGraph(
               status: "ok" as const,
               error: null,
               pendingToolCalls: [],
+              pendingMutations: [],
+              planMutated: false,
               pendingTask: merged.task,
               escapedPending: null,
             };
@@ -634,6 +1068,30 @@ export async function runAgentGraph(
               : `${merged.task.collectedSlots.meses ?? 12} meses`;
             effectiveQ = `${merged.task.collectedSlots.originalQuestion} em ${periodText}`;
           } else {
+            const mutPlan = buildMutationsFromSlotTask(merged.task, plan);
+            if (mutPlan && mutPlan.mutations.length > 0) {
+              const firstActionId = mutPlan.mutations[0].id;
+              return {
+                route: "deterministic" as const,
+                layer: "plan_confirm",
+                reply: mutPlan.reply,
+                cards: mutPlan.cards,
+                actions: buildConfirmActions(firstActionId),
+                toolsUsed: [],
+                tokensIn: 0,
+                tokensOut: 0,
+                provider: null,
+                model: null,
+                estimatedCostUsd: 0,
+                status: "interrupt" as const,
+                error: null,
+                pendingToolCalls: [],
+                pendingMutations: mutPlan.mutations,
+                planMutated: false,
+                pendingTask: null,
+                escapedPending: null,
+              };
+            }
             const summary = buildCompletedSlotSummary(merged.task);
             return {
               route: "deterministic" as const,
@@ -650,6 +1108,8 @@ export async function runAgentGraph(
               status: "ok" as const,
               error: null,
               pendingToolCalls: [],
+              pendingMutations: [],
+              planMutated: false,
               pendingTask: null,
               escapedPending: null,
             };
@@ -681,6 +1141,8 @@ export async function runAgentGraph(
           status: "ok" as const,
           error: null,
           pendingToolCalls: [],
+          pendingMutations: [],
+          planMutated: false,
           pendingTask: nextPendingOnNormalExit,
           escapedPending,
         };
@@ -706,16 +1168,44 @@ export async function runAgentGraph(
           status: "ok" as const,
           error: null,
           pendingToolCalls: [],
+          pendingMutations: [],
+          planMutated: false,
           pendingTask: startedSlot,
           escapedPending: null,
         };
       }
 
-      // 2. Superfície planejamento (Muvo Gênio): tenta cálculos/consultas determinísticas sem alterar DB ainda.
+      // 2. Superfície planejamento (Muvo Gênio): cálculos determinísticos + mutações via interrupt/confirmação.
       if (state.surface === "planejamento") {
         const planSnap = await loadPlanSnap();
         const groups = planSnap.groups.map((g) => g.name);
         const cmd = parseGenie(effectiveQ, groups, cdi);
+
+        const mutPlan = buildMutationsFromPlanCommand(cmd, planSnap);
+        if (mutPlan && mutPlan.mutations.length > 0) {
+          deps.onStatus?.("deterministic", "Preparando confirmação...");
+          const firstActionId = mutPlan.mutations[0].id;
+          return {
+            route: "deterministic" as const,
+            layer: "plan_confirm",
+            reply: mutPlan.reply,
+            cards: mutPlan.cards,
+            actions: buildConfirmActions(firstActionId),
+            toolsUsed: [],
+            tokensIn: 0,
+            tokensOut: 0,
+            provider: null,
+            model: null,
+            estimatedCostUsd: 0,
+            status: "interrupt" as const,
+            error: null,
+            pendingToolCalls: [],
+            pendingMutations: mutPlan.mutations,
+            planMutated: false,
+            pendingTask: nextPendingOnNormalExit,
+            escapedPending,
+          };
+        }
 
         if (cmd.kind !== "unknown" && (PLAN_CALC_KINDS.has(cmd.kind) || deps.getPlanSnapshot)) {
           const ans = answer(cmd, planSnap, cdi);
@@ -748,6 +1238,8 @@ export async function runAgentGraph(
               status: "ok" as const,
               error: null,
               pendingToolCalls: [],
+              pendingMutations: [],
+              planMutated: false,
               pendingTask: nextPendingOnNormalExit,
               escapedPending,
             };
@@ -981,7 +1473,10 @@ export async function runAgentGraph(
 
       deps.onStatus?.("thinking", "Pensando na melhor resposta...");
       const system = redactPii(
-        redactNames(buildMuvoSystemPrompt(state.surface, deps.userFirstName ?? deps.userFullName), deps.userFullName),
+        redactNames(
+          buildMuvoSystemPrompt(state.surface, deps.userFirstName ?? deps.userFullName, deps.pageContext),
+          deps.userFullName,
+        ),
       );
 
       try {
@@ -1017,6 +1512,7 @@ export async function runAgentGraph(
       const nextCards = [...state.cards];
       const nextActions = [...state.actions];
       const audit: ToolAuditEntry[] = [...state.toolsUsed];
+      const mutations: PendingMutation[] = [...state.pendingMutations];
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const toolResultsAnthropic: any[] = [];
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1032,12 +1528,41 @@ export async function runAgentGraph(
           continue;
         }
 
+        if (risk === "write_confirm") {
+          const actionId = `act-${call.id}`;
+          const inputObj = (call.input && typeof call.input === "object" ? call.input : {}) as Record<string, unknown>;
+          const summary =
+            typeof inputObj.nome === "string"
+              ? `${call.name}: ${inputObj.nome}`
+              : Array.isArray(inputObj.nomes)
+                ? `${call.name}: ${inputObj.nomes.join(", ")}`
+                : call.name;
+          const card: AgentCard = {
+            id: `plan-llm-${call.id}`,
+            kind: "plan_action",
+            title: "Confirmar alteração no planejamento",
+            lines: [{ label: "Ação", value: summary }],
+            note: "Só salva após sua confirmação.",
+          };
+          nextCards.push(card);
+          mutations.push({
+            id: actionId,
+            tool: call.name,
+            input: inputObj,
+            title: card.title,
+            summary,
+            card,
+          });
+          continue;
+        }
+
         deps.onStatus?.("tool", `Consultando ${call.name}...`, call.name);
         const t0 = Date.now();
         const executed = await toolRunner.execute(call.name, call.input).catch((e: unknown) => ({
           output: `Erro: ${e instanceof Error ? e.message : "falha na ferramenta"}`,
           ok: false,
           blocked: false,
+          requiresConfirmation: false,
           card: undefined,
           action: undefined,
         }));
@@ -1058,6 +1583,18 @@ export async function runAgentGraph(
         toolResultsOpenAi.push({ role: "tool", tool_call_id: call.id, content: cleanOut });
       }
 
+      if (mutations.length > 0) {
+        return {
+          cards: nextCards,
+          actions: buildConfirmActions(mutations[0].id),
+          toolsUsed: audit,
+          pendingToolCalls: [],
+          pendingMutations: mutations,
+          reply: state.reply || `Confirma executar: **${mutations.map((m) => m.summary).join("; ")}**?`,
+          status: "interrupt" as const,
+        };
+      }
+
       const nextConvo =
         state.provider === "openai"
           ? [...state.llmConversation, ...toolResultsOpenAi]
@@ -1069,6 +1606,93 @@ export async function runAgentGraph(
         toolsUsed: audit,
         pendingToolCalls: [],
         llmConversation: nextConvo,
+      };
+    })
+    .addNode("human_confirm", async (state) => {
+      const mutations = state.pendingMutations ?? [];
+      if (mutations.length === 0) {
+        return { pendingMutations: [], status: "ok" as const };
+      }
+
+      const first = mutations[0];
+      const decision = interrupt({
+        actionId: first.id,
+        title: first.title,
+        summary: mutations.map((m) => m.summary).join("; "),
+        mutations: mutations.map((m) => ({ id: m.id, tool: m.tool, summary: m.summary })),
+      }) as { approved?: boolean; silent?: boolean } | undefined;
+
+      if (!decision?.approved) {
+        return {
+          pendingMutations: [],
+          planMutated: false,
+          cards: [],
+          actions: [],
+          status: "ok" as const,
+          layer: "plan_cancelled",
+          reply: decision?.silent
+            ? state.reply
+            : "Certo, não apliquei essa alteração no planejamento.",
+        };
+      }
+
+      const executedCards: AgentCard[] = [];
+      const audit: ToolAuditEntry[] = [...state.toolsUsed];
+      const errors: string[] = [];
+
+      for (const mut of mutations) {
+        deps.onStatus?.("tool", `Aplicando ${mut.tool}...`, mut.tool);
+        const t0 = Date.now();
+        const res = await toolRunner.execute(mut.tool, mut.input, { confirmed: true }).catch((e: unknown) => ({
+          output: JSON.stringify({ erro: e instanceof Error ? e.message : "falha ao aplicar alteração" }),
+          ok: false,
+          blocked: false,
+          card: undefined,
+          action: undefined,
+        }));
+        audit.push({
+          name: mut.tool,
+          risk: toolRunner.riskOf(mut.tool) ?? "write_confirm",
+          ok: res.ok,
+          durationMs: Date.now() - t0,
+          blocked: res.blocked,
+        });
+        if (res.card) executedCards.push(res.card);
+        if (!res.ok) {
+          try {
+            const parsed = JSON.parse(res.output) as { erro?: string };
+            errors.push(parsed.erro ?? "Não consegui aplicar a alteração.");
+          } catch {
+            errors.push(res.output);
+          }
+        }
+      }
+
+      if (errors.length > 0 && executedCards.length === 0) {
+        return {
+          pendingMutations: [],
+          planMutated: false,
+          cards: [],
+          actions: [],
+          toolsUsed: audit,
+          status: "ok" as const,
+          layer: "plan_error",
+          reply: errors.join(" "),
+        };
+      }
+
+      return {
+        pendingMutations: [],
+        planMutated: executedCards.length > 0,
+        cards: executedCards,
+        actions: [],
+        toolsUsed: audit,
+        status: "ok" as const,
+        layer: "plan_executed",
+        reply:
+          errors.length > 0
+            ? `Apliquei parte das alterações, com aviso: ${errors.join(" ")}`
+            : `Pronto! Salvei no seu planejamento: **${mutations.map((m) => m.summary).join("; ")}**.`,
       };
     })
     .addNode("validate_output", async (state) => {
@@ -1098,51 +1722,110 @@ export async function runAgentGraph(
       };
     })
     .addEdge(START, "route_intent")
-    .addConditionalEdges("route_intent", (state) => (state.route === "deterministic" ? "validate_output" : "agent_llm"), {
-      validate_output: "validate_output",
-      agent_llm: "agent_llm",
-    })
-    .addConditionalEdges("agent_llm", (state) => (state.pendingToolCalls.length > 0 ? "execute_tools" : "validate_output"), {
-      execute_tools: "execute_tools",
-      validate_output: "validate_output",
-    })
-    .addEdge("execute_tools", "agent_llm")
+    .addConditionalEdges(
+      "route_intent",
+      (state) => {
+        if ((state.pendingMutations?.length ?? 0) > 0) return "human_confirm";
+        return state.route === "deterministic" ? "validate_output" : "agent_llm";
+      },
+      {
+        human_confirm: "human_confirm",
+        validate_output: "validate_output",
+        agent_llm: "agent_llm",
+      },
+    )
+    .addConditionalEdges(
+      "agent_llm",
+      (state) => (state.pendingToolCalls.length > 0 ? "execute_tools" : "validate_output"),
+      {
+        execute_tools: "execute_tools",
+        validate_output: "validate_output",
+      },
+    )
+    .addConditionalEdges(
+      "execute_tools",
+      (state) => ((state.pendingMutations?.length ?? 0) > 0 ? "human_confirm" : "agent_llm"),
+      {
+        human_confirm: "human_confirm",
+        agent_llm: "agent_llm",
+      },
+    )
+    .addEdge("human_confirm", "validate_output")
     .addEdge("validate_output", END);
 
   const app = workflow.compile({ checkpointer });
-  const invokeInput: Partial<AgentGraphState> & {
-    userId: string;
-    threadId: string;
-    surface: AgentSurface;
-    question: string;
-  } = {
-    userId: input.userId,
-    threadId: input.threadId,
-    surface: input.surface,
-    question: input.question,
-    route: "deterministic",
-    layer: "local",
-    reply: "",
-    cards: [],
-    actions: [],
-    toolsUsed: [],
-    tokensIn: 0,
-    tokensOut: 0,
-    provider: null,
-    model: null,
-    estimatedCostUsd: 0,
-    status: "ok",
-    error: null,
-    pendingToolCalls: [],
-    llmConversation: [],
-    llmSteps: 0,
-    escapedPending: null,
+  const config = { configurable: { thread_id: input.threadId } };
+
+  type GraphInvokeResult = AgentGraphState & {
+    __interrupt__?: { id?: string; value?: { actionId?: string; title?: string; summary?: string } }[];
   };
-  if (deps.pendingTaskOverride !== undefined) {
-    invokeInput.pendingTask = deps.pendingTaskOverride;
+
+  let finalState: GraphInvokeResult;
+  const existingSnapshot = await app.getState(config).catch(() => null);
+  const isInterrupted = Boolean(existingSnapshot?.next?.includes("human_confirm"));
+
+  const qNorm = input.question.trim().toLowerCase().replace(/[?!.]+$/, "");
+  const textApproved = /^(?:sim|s|confirmar|confirmo|pode|pode confirmar|ok|beleza|manda)$/.test(qNorm)
+    ? true
+    : /^(?:nao|não|n|cancelar|cancela|descartar|esquece)$/.test(qNorm)
+      ? false
+      : null;
+
+  if (isInterrupted && (deps.confirmAction || textApproved !== null)) {
+    const approved = deps.confirmAction ? deps.confirmAction.approved : Boolean(textApproved);
+    finalState = (await app.invoke(new Command({ resume: { approved } }), config)) as GraphInvokeResult;
+  } else {
+    if (isInterrupted) {
+      // Usuário mudou de assunto com um card de confirmação aberto -> limpa interrupt anterior sem mutar o banco.
+      await app.invoke(new Command({ resume: { approved: false, silent: true } }), config);
+    }
+
+    const invokeInput: Partial<AgentGraphState> & {
+      userId: string;
+      threadId: string;
+      surface: AgentSurface;
+      question: string;
+    } = {
+      userId: input.userId,
+      threadId: input.threadId,
+      surface: input.surface,
+      question: input.question,
+      route: "deterministic",
+      layer: "local",
+      reply: "",
+      cards: [],
+      actions: [],
+      toolsUsed: [],
+      tokensIn: 0,
+      tokensOut: 0,
+      provider: null,
+      model: null,
+      estimatedCostUsd: 0,
+      status: "ok",
+      error: null,
+      pendingToolCalls: [],
+      llmConversation: [],
+      llmSteps: 0,
+      escapedPending: null,
+      pendingMutations: [],
+      planMutated: false,
+    };
+    if (deps.pendingTaskOverride !== undefined) {
+      invokeInput.pendingTask = deps.pendingTaskOverride;
+    }
+
+    finalState = (await app.invoke(invokeInput, config)) as GraphInvokeResult;
   }
 
-  const finalState = await app.invoke(invokeInput, { configurable: { thread_id: input.threadId } });
+  const intr = finalState.__interrupt__?.[0]?.value;
+  const pendingConfirm =
+    intr && intr.actionId
+      ? {
+          actionId: String(intr.actionId),
+          title: String(intr.title ?? "Confirmar alteração"),
+          summary: String(intr.summary ?? ""),
+        }
+      : null;
 
   return {
     route: finalState.route,
@@ -1156,9 +1839,11 @@ export async function runAgentGraph(
     provider: finalState.provider,
     model: finalState.model,
     estimatedCostUsd: finalState.estimatedCostUsd,
-    status: finalState.status,
+    status: pendingConfirm ? "interrupt" : finalState.status,
     error: finalState.error,
     messages: finalState.messages,
     pendingTask: finalState.pendingTask ?? null,
+    pendingConfirm,
+    planMutated: Boolean(finalState.planMutated),
   };
 }
