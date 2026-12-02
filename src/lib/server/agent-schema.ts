@@ -1,6 +1,7 @@
 import sql from "@/lib/db";
 import { ensureBotSchema } from "@/lib/bot-schema";
 import { missingTables, runDdl } from "@/lib/schema-check";
+import { parsePendingTask, type PendingTask } from "@/lib/ai/slots";
 
 let ensured: Promise<void> | null = null;
 
@@ -135,6 +136,76 @@ export async function ensureAgentThread(
   `;
   const after = await sql`SELECT user_id FROM agent_threads WHERE thread_id = ${threadId} LIMIT 1`;
   return { ok: String(after[0]?.user_id) === userId, isNew: true };
+}
+
+/** Retorna a última thread de um usuário para uma superfície (para retomar conversa entre dispositivos). */
+export async function findLatestAgentThread(
+  userId: string,
+  surface: string,
+): Promise<{ threadId: string; pendingTask: PendingTask | null; lastMessageAt: string } | null> {
+  await ensureAgentSchema();
+  const rows = await sql`
+    SELECT thread_id, pending_task, last_message_at
+    FROM agent_threads
+    WHERE user_id = ${userId} AND surface = ${surface}
+    ORDER BY last_message_at DESC
+    LIMIT 1
+  `;
+  if (rows.length === 0) return null;
+  const r = rows[0];
+  const pending = parsePendingTask(r.pending_task);
+  if (r.pending_task && !pending) {
+    // Expirou ou ficou inválido -> limpa automaticamente do banco
+    await sql`
+      UPDATE agent_threads SET pending_task = NULL WHERE thread_id = ${String(r.thread_id)} AND user_id = ${userId}
+    `.catch(() => {});
+  }
+  return {
+    threadId: String(r.thread_id),
+    pendingTask: pending,
+    lastMessageAt: new Date(r.last_message_at as string | Date).toISOString(),
+  };
+}
+
+/** Lê a pendência ativa da thread, limpando automaticamente se já tiver expirado. */
+export async function getThreadPendingTask(threadId: string, userId: string): Promise<PendingTask | null> {
+  await ensureAgentSchema();
+  const rows = await sql`
+    SELECT pending_task FROM agent_threads WHERE thread_id = ${threadId} AND user_id = ${userId} LIMIT 1
+  `;
+  const raw = rows[0]?.pending_task;
+  if (!raw) return null;
+  const valid = parsePendingTask(raw);
+  if (!valid) {
+    await sql`UPDATE agent_threads SET pending_task = NULL WHERE thread_id = ${threadId} AND user_id = ${userId}`.catch(
+      () => {},
+    );
+    return null;
+  }
+  return valid;
+}
+
+/** Persiste ou limpa `pending_task` em `agent_threads` para consulta rápida entre telas/dispositivos. */
+export async function setThreadPendingTask(
+  threadId: string,
+  userId: string,
+  task: PendingTask | null,
+): Promise<void> {
+  await ensureAgentSchema();
+  await sql`
+    UPDATE agent_threads
+    SET pending_task = ${task ? sql.json(task) : null}
+    WHERE thread_id = ${threadId} AND user_id = ${userId}
+  `;
+}
+
+/** Apaga a thread do usuário (inclusive checkpoints em cascata) ao limpar a conversa. */
+export async function deleteAgentThread(threadId: string, userId: string): Promise<boolean> {
+  await ensureAgentSchema();
+  const rows = await sql`
+    DELETE FROM agent_threads WHERE thread_id = ${threadId} AND user_id = ${userId} RETURNING thread_id
+  `;
+  return rows.length > 0;
 }
 
 export type RecordAgentRunInput = {

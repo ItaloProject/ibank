@@ -205,4 +205,113 @@ describe("runAgentGraph (roteamento híbrido + LangGraph)", () => {
     expect(res.reply).toContain("Cota diária atingida");
     expect(llmStep).not.toHaveBeenCalled();
   });
+
+  it("salva slot pendente no checkpoint, permite escape por mudança de assunto, retomada e expiração", async () => {
+    const saver = new PostgresCheckpointSaver(createMemoryCheckpointStore());
+    const t0 = Date.parse("2026-12-02T12:00:00Z");
+
+    // Turno 1: comando incompleto no planejamento
+    const r1 = await runAgentGraph(
+      {
+        userId: "u-slot",
+        threadId: "t-slot-1",
+        surface: "planejamento",
+        question: "adicionar netflix",
+      },
+      {
+        checkpointer: saver,
+        getRates: mockRates,
+        getPlanSnapshot: async () => ({
+          month: "2026-12",
+          monthLabel: "dezembro de 2026",
+          salary: 8000,
+          groups: [{ id: "g1", name: "Lazer" }],
+          items: [],
+        }),
+        nowMs: t0,
+      },
+    );
+
+    expect(r1.pendingTask?.taskType).toBe("create_plan_item");
+    expect(r1.reply).toContain("Netflix");
+
+    // Turno 2: usuário muda de assunto ("quanto está o CDI hoje?") -> escape preservando pendência
+    const r2 = await runAgentGraph(
+      {
+        userId: "u-slot",
+        threadId: "t-slot-1",
+        surface: "investimentos",
+        question: "quanto está o CDI hoje?",
+      },
+      {
+        checkpointer: saver,
+        getRates: mockRates,
+        nowMs: t0 + 10_000,
+      },
+    );
+
+    expect(r2.reply).toContain("12,25%");
+    expect(r2.reply).toContain("etapa pendente");
+    expect(r2.pendingTask?.taskType).toBe("create_plan_item");
+    expect(r2.actions.some((a) => a.label.startsWith("Retomar:"))).toBe(true);
+
+    // Turno 3: usuário retoma e responde o valor
+    const r3 = await runAgentGraph(
+      {
+        userId: "u-slot",
+        threadId: "t-slot-1",
+        surface: "planejamento",
+        question: "55",
+      },
+      {
+        checkpointer: saver,
+        getRates: mockRates,
+        getPlanSnapshot: async () => ({
+          month: "2026-12",
+          monthLabel: "dezembro de 2026",
+          salary: 8000,
+          groups: [{ id: "g1", name: "Lazer" }],
+          items: [],
+        }),
+        nowMs: t0 + 20_000,
+      },
+    );
+
+    expect(r3.pendingTask).toBeNull();
+    expect(r3.cards[0]?.kind).toBe("plan_action");
+    expect(r3.reply).toContain("Netflix");
+
+    // Novo fluxo para testar expiração após 24h
+    const r4 = await runAgentGraph(
+      {
+        userId: "u-slot",
+        threadId: "t-slot-exp",
+        surface: "investimentos",
+        question: "quanto rende 5000 no CDI?",
+      },
+      {
+        checkpointer: saver,
+        getRates: mockRates,
+        nowMs: t0,
+      },
+    );
+    expect(r4.pendingTask?.taskType).toBe("finance_simulation");
+
+    // 25h depois, a pendência expirou automaticamente
+    const r5 = await runAgentGraph(
+      {
+        userId: "u-slot",
+        threadId: "t-slot-exp",
+        surface: "investimentos",
+        question: "quanto está o CDI hoje?",
+      },
+      {
+        checkpointer: saver,
+        getRates: mockRates,
+        nowMs: t0 + 25 * 60 * 60 * 1000,
+      },
+    );
+    expect(r5.pendingTask).toBeNull();
+    expect(r5.reply).not.toContain("etapa pendente");
+  });
 });

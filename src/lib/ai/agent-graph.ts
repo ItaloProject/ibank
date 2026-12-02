@@ -5,10 +5,18 @@ import { complianceRefusal, marketRateReply } from "@/lib/ai/knowledge";
 import { llmEnabled, llmProvider, stepAgentLlm, type AgentLlmTurnResult, type ChatMessage, type ToolDef } from "@/lib/ai/llm";
 import { firstName, redactNames, redactPii } from "@/lib/ai/pii";
 import { createAgentToolRunner } from "@/lib/ai/agent-tools";
+import {
+  createPendingTask,
+  detectTopicEscape,
+  isPendingExpired,
+  mergePendingSlot,
+  type PendingTask,
+} from "@/lib/ai/slots";
 import type { ToolRisk } from "@/lib/ai/tools";
 import { detectIntent, isPortfolioQuery, keywordIntent, type Intent } from "@/lib/bot-intent";
 import { msgToMarkdown } from "@/lib/bot-markdown";
-import { answer, answerMarkdown, type PlanSnapshot } from "@/lib/genie/answer";
+import { answer, answerMarkdown, findItems, type PlanSnapshot } from "@/lib/genie/answer";
+import { missingPeriodReply } from "@/lib/genie/local-answer";
 import { parseGenie } from "@/lib/genie/parse";
 import { FALLBACK_CDI } from "@/lib/investment-rates";
 import { fetchMarketRates, type MarketRates } from "@/lib/market-research";
@@ -58,6 +66,14 @@ const AgentStateAnnotation = Annotation.Root({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   llmConversation: Annotation<any[]>,
   llmSteps: Annotation<number>,
+  pendingTask: Annotation<PendingTask | null>({
+    reducer: (prev, next) => (next === undefined ? prev : next),
+    default: () => null,
+  }),
+  escapedPending: Annotation<PendingTask | null>({
+    reducer: (_prev, next) => next ?? null,
+    default: () => null,
+  }),
 });
 
 export type AgentGraphState = typeof AgentStateAnnotation.State;
@@ -89,6 +105,10 @@ export type AgentGraphDeps = {
   llmStep?: typeof stepAgentLlm;
   isLlmEnabled?: () => boolean;
   canRunLlm?: () => Promise<{ allowed: boolean; reason?: string }>;
+  /** Override explícito de pendência (ex.: migração de localStorage ou descarte). */
+  pendingTaskOverride?: PendingTask | null;
+  /** Timestamp atual injetável para testes determinísticos de expiração. */
+  nowMs?: number;
 };
 
 export function buildMuvoSystemPrompt(surface: AgentSurface, name?: string): string {
@@ -150,6 +170,304 @@ const EMPTY_PLAN: PlanSnapshot = {
   items: [],
 };
 
+function fmtBrl(v: number): string {
+  return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+function describePendingTask(task: PendingTask): string {
+  switch (task.taskType) {
+    case "create_plan_item":
+      return task.collectedSlots.name ? `criar item ${task.collectedSlots.name}` : "criar item no planejamento";
+    case "spend_plan_item":
+      return task.collectedSlots.name ? `lançar gasto em ${task.collectedSlots.name}` : "lançar gasto";
+    case "mark_plan_item_paid":
+      return task.collectedSlots.name ? `marcar ${task.collectedSlots.name} como pago` : "marcar item como pago";
+    case "create_plan_group":
+      return "criar grupo no planejamento";
+    case "add_plan_income":
+      return task.collectedSlots.description ? `adicionar ${task.collectedSlots.description}` : "adicionar receita";
+    case "configure_goal_profile":
+      return "configurar meta";
+    case "finance_simulation":
+      return "simulação de rendimento";
+  }
+}
+
+function buildSlotPromptActions(chips?: string[]): AgentAction[] {
+  const base = (chips ?? []).slice(0, 3).map((label) => ({ label, kind: "chip" as const }));
+  return [...base, { label: "Cancelar", kind: "chip" as const }];
+}
+
+function buildEscapeActions(task: PendingTask): AgentAction[] {
+  return [
+    { label: `Retomar: ${describePendingTask(task)}`, kind: "chip", payload: { action: "resume_pending" } },
+    { label: "Descartar pendência", kind: "chip", payload: { action: "discard_pending" } },
+  ];
+}
+
+function buildCompletedSlotSummary(task: PendingTask): {
+  reply: string;
+  cards: AgentCard[];
+  actions: AgentAction[];
+  layer: string;
+} {
+  switch (task.taskType) {
+    case "create_plan_item": {
+      const val = task.collectedSlots.value ?? 0;
+      const group = task.collectedSlots.group ?? "Geral";
+      const name = task.collectedSlots.name ?? "Novo item";
+      return {
+        layer: "slots",
+        reply: `Tudo pronto para criar **${name}** (${fmtBrl(val)}) no grupo **${group}**. Deseja confirmar?`,
+        cards: [
+          {
+            id: `plan-create-${task.id}`,
+            kind: "plan_action",
+            title: "Criar item no planejamento",
+            value: fmtBrl(val),
+            lines: [
+              { label: "Item", value: name },
+              { label: "Grupo", value: group },
+            ],
+            note: "Ação reversível no planejamento — só aplica após sua confirmação.",
+          },
+        ],
+        actions: [],
+      };
+    }
+    case "spend_plan_item": {
+      const val = task.collectedSlots.value ?? 0;
+      const item = task.collectedSlots.name ?? "item";
+      return {
+        layer: "slots",
+        reply: `Tudo pronto para registrar gasto de **${fmtBrl(val)}** em **${item}**. Deseja confirmar?`,
+        cards: [
+          {
+            id: `plan-spend-${task.id}`,
+            kind: "plan_action",
+            title: "Registrar gasto",
+            value: fmtBrl(val),
+            lines: [{ label: "Item", value: item }],
+          },
+        ],
+        actions: [],
+      };
+    }
+    case "mark_plan_item_paid": {
+      const item = task.collectedSlots.name ?? "item";
+      const val = task.collectedSlots.value;
+      return {
+        layer: "slots",
+        reply: `Marcar **${item}**${val ? ` (${fmtBrl(val)})` : ""} como pago no planejamento?`,
+        cards: [
+          {
+            id: `plan-paid-${task.id}`,
+            kind: "plan_action",
+            title: "Marcar como pago",
+            ...(val ? { value: fmtBrl(val) } : {}),
+            lines: [{ label: "Item", value: item }],
+          },
+        ],
+        actions: [],
+      };
+    }
+    case "create_plan_group": {
+      const names = task.collectedSlots.names.join(", ");
+      return {
+        layer: "slots",
+        reply: `Criar o(s) grupo(s) **${names}** no planejamento?`,
+        cards: [
+          {
+            id: `plan-group-${task.id}`,
+            kind: "plan_action",
+            title: "Criar grupo(s)",
+            lines: [{ label: "Grupos", value: names }],
+          },
+        ],
+        actions: [],
+      };
+    }
+    case "add_plan_income": {
+      const val = task.collectedSlots.value ?? 0;
+      const desc = task.collectedSlots.description ?? "Renda extra";
+      return {
+        layer: "slots",
+        reply: `Registrar entrada de **${fmtBrl(val)}** (${desc}) no mês?`,
+        cards: [
+          {
+            id: `plan-income-${task.id}`,
+            kind: "plan_action",
+            title: "Adicionar receita",
+            value: fmtBrl(val),
+            lines: [{ label: "Descrição", value: desc }],
+          },
+        ],
+        actions: [],
+      };
+    }
+    case "configure_goal_profile": {
+      const goal = task.collectedSlots.objetivo ?? "meta financeira";
+      const val = task.collectedSlots.metaRendaMensal ? fmtBrl(task.collectedSlots.metaRendaMensal) : "valor a definir";
+      const prazo = task.collectedSlots.prazoMeses ? `${task.collectedSlots.prazoMeses} meses` : "prazo flexível";
+      return {
+        layer: "slots",
+        reply: `Anotado: objetivo **${goal}**, meta mensal de **${val}** em **${prazo}**. Você pode acompanhar e ajustar essa meta na aba Metas.`,
+        cards: [
+          {
+            id: `goal-profile-${task.id}`,
+            kind: "deep_link",
+            title: `Meta: ${goal}`,
+            value: val,
+            lines: [{ label: "Prazo", value: prazo }],
+          },
+        ],
+        actions: [{ label: "Abrir Metas", kind: "navigate", href: "/metas" }],
+      };
+    }
+    case "finance_simulation": {
+      return {
+        layer: "slots",
+        reply: "Simulação concluída.",
+        cards: [],
+        actions: [],
+      };
+    }
+  }
+}
+
+function tryStartSlotTask(
+  surface: AgentSurface,
+  q: string,
+  planSnap: PlanSnapshot,
+  cdi: number,
+  nowMs: number,
+): PendingTask | null {
+  if (surface === "planejamento") {
+    const groups = planSnap.groups.map((g) => g.name);
+    const cmd = parseGenie(q, groups, cdi);
+    if (cmd.kind === "draftItem") {
+      const hasName = Boolean(cmd.name);
+      const missing: string[] = [];
+      if (!hasName) missing.push("name");
+      missing.push("value");
+      if (!cmd.group && groups.length > 1) missing.push("group");
+      return createPendingTask({
+        taskType: "create_plan_item",
+        surface: "planejamento",
+        collectedSlots: {
+          name: cmd.name ?? null,
+          value: null,
+          type: null,
+          group: cmd.group ?? null,
+          month: planSnap.month,
+          paid: false,
+        },
+        missingSlots: missing,
+        prompt: hasName
+          ? `Quanto planejar para ${cmd.name}?`
+          : `Qual item e quanto planejar${cmd.group ? ` em ${cmd.group.toUpperCase()}` : ""}?`,
+        hint: hasName ? "Só o valor, por exemplo 55." : "Exemplo: Netflix 55.",
+        nowMs,
+      });
+    }
+    if (cmd.kind === "draftSpend") {
+      const hasName = Boolean(cmd.name);
+      return createPendingTask({
+        taskType: "spend_plan_item",
+        surface: "planejamento",
+        collectedSlots: {
+          name: cmd.name ?? null,
+          value: null,
+          group: cmd.group ?? null,
+          month: planSnap.month,
+        },
+        missingSlots: hasName ? ["value"] : ["name", "value"],
+        prompt: hasName ? `Quanto você gastou em ${cmd.name}?` : "Em qual item você gastou e quanto?",
+        hint: "Só o valor, por exemplo 80.",
+        nowMs,
+      });
+    }
+    if (cmd.kind === "draftIncome") {
+      return createPendingTask({
+        taskType: "add_plan_income",
+        surface: "planejamento",
+        collectedSlots: { description: null, value: null, month: planSnap.month },
+        missingSlots: ["value"],
+        prompt: "Qual o valor da renda que você quer adicionar?",
+        hint: "Só o valor, por exemplo 5.000.",
+        nowMs,
+      });
+    }
+    if (cmd.kind === "createGroups" && cmd.names.length === 0) {
+      return createPendingTask({
+        taskType: "create_plan_group",
+        surface: "planejamento",
+        collectedSlots: { names: [] },
+        missingSlots: ["names"],
+        prompt: "Qual o nome do grupo?",
+        hint: 'Pode mandar mais de um: "Lazer e Saúde".',
+        nowMs,
+      });
+    }
+    if (cmd.kind === "markPaid") {
+      const groupId = cmd.group ? planSnap.groups.find((g) => g.name.toLowerCase() === cmd.group?.toLowerCase())?.id : null;
+      const hits = findItems(cmd.name, planSnap.items, groupId);
+      if (hits.length > 1) {
+        const exact = hits.find((h) => h.name.toLowerCase() === cmd.name.toLowerCase());
+        if (!exact) {
+          const groupLabel = (gid: string) => planSnap.groups.find((g) => g.id === gid)?.name ?? "Geral";
+          return createPendingTask({
+            taskType: "mark_plan_item_paid",
+            surface: "planejamento",
+            collectedSlots: {
+              name: cmd.name,
+              itemId: null,
+              group: cmd.group ?? null,
+              value: null,
+              month: planSnap.month,
+            },
+            missingSlots: ["itemId"],
+            prompt: `Encontrei mais de um item parecido com "${cmd.name}". Qual deles você pagou?`,
+            chips: hits.slice(0, 4).map((h) => `${h.name} (${groupLabel(h.groupId)})`),
+            candidates: hits.slice(0, 6).map((h) => ({
+              id: h.id,
+              label: `${h.name} (${groupLabel(h.groupId)})`,
+              groupName: groupLabel(h.groupId),
+              planned: h.planned,
+              actual: h.actual,
+            })),
+            nowMs,
+          });
+        }
+      }
+    }
+  } else {
+    const missing = missingPeriodReply(q);
+    if (missing) {
+      const valMatch = q.match(/R?\$?\s*(\d[\d.,]*)/i);
+      const rawVal = valMatch?.[1]?.replace(/\./g, "").replace(",", ".");
+      const valor = rawVal ? Number(rawVal) : undefined;
+      return createPendingTask({
+        taskType: "finance_simulation",
+        surface,
+        collectedSlots: {
+          originalQuestion: q,
+          valor: valor && Number.isFinite(valor) && valor > 0 ? valor : null,
+          produto: null,
+          meses: null,
+          dias: null,
+        },
+        missingSlots: ["meses"],
+        prompt: "Por quanto tempo você quer simular?",
+        hint: "Diga o prazo, por exemplo: 30 dias, 6 meses ou 1 ano.",
+        chips: ["30 dias", "6 meses", "1 ano"],
+        nowMs,
+      });
+    }
+  }
+  return null;
+}
+
 /**
  * Executa o grafo único LangGraph com roteamento híbrido:
  * 1) `route_intent`: tenta o motor determinístico primeiro (custo ~0, ms).
@@ -180,6 +498,7 @@ export async function runAgentGraph(
   status: "ok" | "offline" | "error" | "interrupt";
   error: string | null;
   messages: AgentTurnRecord[];
+  pendingTask: PendingTask | null;
 }> {
   const checkpointer = deps.checkpointer ?? new PostgresCheckpointSaver();
   const getRates = deps.getRates ?? (() => fetchMarketRates().catch(() => null));
@@ -212,9 +531,139 @@ export async function runAgentGraph(
     .addNode("route_intent", async (state) => {
       deps.onStatus?.("routing", "Analisando sua pergunta...");
       const q = state.question.trim();
+      const nowMs = deps.nowMs ?? Date.now();
+      const rates = await loadRates();
+      const cdi = rates?.cdiAnual ?? FALLBACK_CDI;
+
+      // 0. Verifica se existe pendência ativa (não expirada) no checkpoint.
+      const activePending =
+        state.pendingTask && !isPendingExpired(state.pendingTask, nowMs) ? state.pendingTask : null;
+
+      let planSnapCache: PlanSnapshot | null | undefined;
+      const loadPlanSnap = async (): Promise<PlanSnapshot> => {
+        if (planSnapCache !== undefined) return planSnapCache ?? EMPTY_PLAN;
+        planSnapCache = deps.getPlanSnapshot ? await deps.getPlanSnapshot(state.userId) : null;
+        return planSnapCache ?? EMPTY_PLAN;
+      };
+
+      let effectiveQ = q;
+      let escapedPending: PendingTask | null = null;
+      let clearedExpiredOrCompleted = state.pendingTask !== null && activePending === null;
+
+      if (activePending) {
+        // Pedido explícito de retomada após um escape de assunto
+        if (/^(retomar|continuar|voltar)(\b|:)/i.test(q)) {
+          return {
+            route: "deterministic" as const,
+            layer: "slots",
+            reply: `Retomando: ${activePending.prompt}`,
+            cards: [],
+            actions: buildSlotPromptActions(activePending.chips),
+            toolsUsed: [],
+            tokensIn: 0,
+            tokensOut: 0,
+            provider: null,
+            model: null,
+            estimatedCostUsd: 0,
+            status: "ok" as const,
+            error: null,
+            pendingToolCalls: [],
+            pendingTask: activePending,
+            escapedPending: null,
+          };
+        }
+
+        const plan =
+          state.surface === "planejamento" || activePending.surface === "planejamento"
+            ? await loadPlanSnap()
+            : EMPTY_PLAN;
+        const groupNames = plan.groups.map((g) => g.name);
+        const decision = detectTopicEscape(q, activePending, { groupNames, cdiAnual: cdi });
+
+        if (decision === "cancel") {
+          return {
+            route: "deterministic" as const,
+            layer: "slots",
+            reply: "Certo, cancelei o que estava pendente. Como posso ajudar agora?",
+            cards: [],
+            actions: [],
+            toolsUsed: [],
+            tokensIn: 0,
+            tokensOut: 0,
+            provider: null,
+            model: null,
+            estimatedCostUsd: 0,
+            status: "ok" as const,
+            error: null,
+            pendingToolCalls: [],
+            pendingTask: null,
+            escapedPending: null,
+          };
+        }
+
+        if (decision === "continue") {
+          const merged = mergePendingSlot(activePending, q, { groupNames, cdiAnual: cdi, nowMs });
+          if (merged.kind === "needs_more" || merged.kind === "invalid") {
+            const replyText = merged.hint ? `${merged.prompt}\n\n_${merged.hint}_` : merged.prompt;
+            const chips = merged.kind === "needs_more" ? merged.chips : merged.task.chips;
+            return {
+              route: "deterministic" as const,
+              layer: "slots",
+              reply: replyText,
+              cards: [],
+              actions: buildSlotPromptActions(chips),
+              toolsUsed: [],
+              tokensIn: 0,
+              tokensOut: 0,
+              provider: null,
+              model: null,
+              estimatedCostUsd: 0,
+              status: "ok" as const,
+              error: null,
+              pendingToolCalls: [],
+              pendingTask: merged.task,
+              escapedPending: null,
+            };
+          }
+
+          // Slot completo!
+          clearedExpiredOrCompleted = true;
+          if (merged.task.taskType === "finance_simulation") {
+            const periodText = merged.task.collectedSlots.dias
+              ? `${merged.task.collectedSlots.dias} dias`
+              : `${merged.task.collectedSlots.meses ?? 12} meses`;
+            effectiveQ = `${merged.task.collectedSlots.originalQuestion} em ${periodText}`;
+          } else {
+            const summary = buildCompletedSlotSummary(merged.task);
+            return {
+              route: "deterministic" as const,
+              layer: summary.layer,
+              reply: summary.reply,
+              cards: summary.cards,
+              actions: summary.actions,
+              toolsUsed: [],
+              tokensIn: 0,
+              tokensOut: 0,
+              provider: null,
+              model: null,
+              estimatedCostUsd: 0,
+              status: "ok" as const,
+              error: null,
+              pendingToolCalls: [],
+              pendingTask: null,
+              escapedPending: null,
+            };
+          }
+        } else {
+          // Mudança de assunto: responde à nova pergunta preservando a pendência no checkpoint.
+          escapedPending = activePending;
+        }
+      }
+
+      const nextPendingOnNormalExit = escapedPending ? escapedPending : clearedExpiredOrCompleted ? null : activePending;
 
       // 1. Guarda de conformidade sempre vem primeiro.
-      const refusal = complianceRefusal(q);
+      const refusal = complianceRefusal(effectiveQ);
       if (refusal) {
         deps.onStatus?.("deterministic", "Respondendo com regras de segurança...");
         return {
@@ -232,19 +681,44 @@ export async function runAgentGraph(
           status: "ok" as const,
           error: null,
           pendingToolCalls: [],
+          pendingTask: nextPendingOnNormalExit,
+          escapedPending,
+        };
+      }
+
+      // 1b. Verifica se a nova mensagem inicia um fluxo de slots incompleto (1 pergunta por turno).
+      const planForStart = state.surface === "planejamento" ? await loadPlanSnap() : EMPTY_PLAN;
+      const startedSlot = tryStartSlotTask(state.surface, effectiveQ, planForStart, cdi, nowMs);
+      if (startedSlot) {
+        const replyText = startedSlot.hint ? `${startedSlot.prompt}\n\n_${startedSlot.hint}_` : startedSlot.prompt;
+        return {
+          route: "deterministic" as const,
+          layer: "slots",
+          reply: replyText,
+          cards: [],
+          actions: buildSlotPromptActions(startedSlot.chips),
+          toolsUsed: [],
+          tokensIn: 0,
+          tokensOut: 0,
+          provider: null,
+          model: null,
+          estimatedCostUsd: 0,
+          status: "ok" as const,
+          error: null,
+          pendingToolCalls: [],
+          pendingTask: startedSlot,
+          escapedPending: null,
         };
       }
 
       // 2. Superfície planejamento (Muvo Gênio): tenta cálculos/consultas determinísticas sem alterar DB ainda.
       if (state.surface === "planejamento") {
-        const rates = await loadRates();
-        const cdi = rates?.cdiAnual ?? FALLBACK_CDI;
-        const planSnap = deps.getPlanSnapshot ? await deps.getPlanSnapshot(state.userId) : null;
-        const groups = (planSnap ?? EMPTY_PLAN).groups.map((g) => g.name);
-        const cmd = parseGenie(q, groups, cdi);
+        const planSnap = await loadPlanSnap();
+        const groups = planSnap.groups.map((g) => g.name);
+        const cmd = parseGenie(effectiveQ, groups, cdi);
 
-        if (cmd.kind !== "unknown" && (PLAN_CALC_KINDS.has(cmd.kind) || planSnap)) {
-          const ans = answer(cmd, planSnap ?? EMPTY_PLAN, cdi);
+        if (cmd.kind !== "unknown" && (PLAN_CALC_KINDS.has(cmd.kind) || deps.getPlanSnapshot)) {
+          const ans = answer(cmd, planSnap, cdi);
           if (ans) {
             deps.onStatus?.("deterministic", "Calculando resposta...");
             const cards: AgentCard[] = ans.value
@@ -274,6 +748,8 @@ export async function runAgentGraph(
               status: "ok" as const,
               error: null,
               pendingToolCalls: [],
+              pendingTask: nextPendingOnNormalExit,
+              escapedPending,
             };
           }
         }
@@ -281,8 +757,7 @@ export async function runAgentGraph(
 
       // 3. Superfície investimentos / whatsapp / voz: reproduz a cascata determinística do Assistente Muvo.
       if (state.surface !== "planejamento") {
-        const rates = await loadRates();
-        const market = rates ? marketRateReply(q, rates) : null;
+        const market = rates ? marketRateReply(effectiveQ, rates) : null;
         if (market) {
           deps.onStatus?.("deterministic", "Consultando taxas oficiais...");
           return {
@@ -300,14 +775,16 @@ export async function runAgentGraph(
             status: "ok" as const,
             error: null,
             pendingToolCalls: [],
+            pendingTask: nextPendingOnNormalExit,
+            escapedPending,
           };
         }
 
-        const intent = detectIntent(q);
+        const intent = detectIntent(effectiveQ);
         if (PORTFOLIO_INTENTS.includes(intent)) {
           deps.onStatus?.("deterministic", "Consultando sua carteira...");
           const snap = await getSnapshot(state.userId);
-          const msg = await portfolioReply(intent, snap, q);
+          const msg = await portfolioReply(intent, snap, effectiveQ);
           return {
             route: "deterministic" as const,
             layer: "carteira",
@@ -323,13 +800,15 @@ export async function runAgentGraph(
             status: "ok" as const,
             error: null,
             pendingToolCalls: [],
+            pendingTask: nextPendingOnNormalExit,
+            escapedPending,
           };
         }
 
-        if (intent === "help" && isPortfolioQuery(q)) {
+        if (intent === "help" && isPortfolioQuery(effectiveQ)) {
           deps.onStatus?.("deterministic", "Consultando sua carteira...");
           const snap = await getSnapshot(state.userId);
-          const hit = localPortfolioHit(q, botContextFromSnapshot(snap));
+          const hit = localPortfolioHit(effectiveQ, botContextFromSnapshot(snap));
           if (hit?.kind === "text") {
             return {
               route: "deterministic" as const,
@@ -346,10 +825,12 @@ export async function runAgentGraph(
               status: "ok" as const,
               error: null,
               pendingToolCalls: [],
+              pendingTask: nextPendingOnNormalExit,
+              escapedPending,
             };
           }
           if (hit?.kind === "intent" && PORTFOLIO_INTENTS.includes(hit.intent)) {
-            const msg = await portfolioReply(hit.intent, snap, q);
+            const msg = await portfolioReply(hit.intent, snap, effectiveQ);
             return {
               route: "deterministic" as const,
               layer: "carteira",
@@ -365,14 +846,15 @@ export async function runAgentGraph(
               status: "ok" as const,
               error: null,
               pendingToolCalls: [],
+              pendingTask: nextPendingOnNormalExit,
+              escapedPending,
             };
           }
         }
 
-        const cdi = rates?.cdiAnual ?? FALLBACK_CDI;
         const historyMsgs: ChatMessage[] = [
           ...state.messages.map((m) => ({ role: m.role, content: m.content })),
-          { role: "user", content: q },
+          { role: "user", content: effectiveQ },
         ];
         const local = await localBotReply(historyMsgs, cdi, rates ?? undefined);
         if (local.answered) {
@@ -392,14 +874,16 @@ export async function runAgentGraph(
             status: "ok" as const,
             error: null,
             pendingToolCalls: [],
+            pendingTask: nextPendingOnNormalExit,
+            escapedPending,
           };
         }
 
-        const kw: Intent | null = keywordIntent(q);
+        const kw: Intent | null = keywordIntent(effectiveQ);
         if (kw && PORTFOLIO_INTENTS.includes(kw)) {
           deps.onStatus?.("deterministic", "Consultando sua carteira...");
           const snap = await getSnapshot(state.userId);
-          const msg = await portfolioReply(kw, snap, q);
+          const msg = await portfolioReply(kw, snap, effectiveQ);
           return {
             route: "deterministic" as const,
             layer: "carteira",
@@ -415,6 +899,8 @@ export async function runAgentGraph(
             status: "ok" as const,
             error: null,
             pendingToolCalls: [],
+            pendingTask: nextPendingOnNormalExit,
+            escapedPending,
           };
         }
       }
@@ -427,7 +913,7 @@ export async function runAgentGraph(
         })),
         {
           role: "user",
-          content: redactPii(redactNames(q, deps.userFullName)),
+          content: redactPii(redactNames(effectiveQ, deps.userFullName)),
         },
       ];
 
@@ -447,6 +933,8 @@ export async function runAgentGraph(
         pendingToolCalls: [],
         llmConversation: historyForLlm,
         llmSteps: 0,
+        pendingTask: nextPendingOnNormalExit,
+        escapedPending,
       };
     })
     .addNode("agent_llm", async (state) => {
@@ -585,11 +1073,24 @@ export async function runAgentGraph(
     })
     .addNode("validate_output", async (state) => {
       deps.onStatus?.("validating", "Finalizando resposta...");
-      const cleanReply = redactPii(redactNames(state.reply, deps.userFullName)).trim() ||
+      let cleanReply =
+        redactPii(redactNames(state.reply, deps.userFullName)).trim() ||
         "Posso ajudar com sua carteira, contas de rendimento ou planejamento mensal. Como quer começar?";
+      let finalActions = state.actions;
+
+      if (state.escapedPending) {
+        const desc = describePendingTask(state.escapedPending);
+        cleanReply = `${cleanReply}\n\n_Você ainda tem uma etapa pendente (${desc}). Diga "retomar" para continuar ou "cancelar" para descartar._`;
+        const extra = buildEscapeActions(state.escapedPending);
+        const existingLabels = new Set(finalActions.map((a) => a.label));
+        finalActions = [...finalActions, ...extra.filter((a) => !existingLabels.has(a.label))];
+      }
+
       const now = new Date().toISOString();
       return {
         reply: cleanReply,
+        actions: finalActions,
+        escapedPending: null,
         messages: [
           { role: "user" as const, content: state.question, ts: now },
           { role: "assistant" as const, content: cleanReply, ts: now },
@@ -609,31 +1110,39 @@ export async function runAgentGraph(
     .addEdge("validate_output", END);
 
   const app = workflow.compile({ checkpointer });
-  const finalState = await app.invoke(
-    {
-      userId: input.userId,
-      threadId: input.threadId,
-      surface: input.surface,
-      question: input.question,
-      route: "deterministic",
-      layer: "local",
-      reply: "",
-      cards: [],
-      actions: [],
-      toolsUsed: [],
-      tokensIn: 0,
-      tokensOut: 0,
-      provider: null,
-      model: null,
-      estimatedCostUsd: 0,
-      status: "ok",
-      error: null,
-      pendingToolCalls: [],
-      llmConversation: [],
-      llmSteps: 0,
-    },
-    { configurable: { thread_id: input.threadId } },
-  );
+  const invokeInput: Partial<AgentGraphState> & {
+    userId: string;
+    threadId: string;
+    surface: AgentSurface;
+    question: string;
+  } = {
+    userId: input.userId,
+    threadId: input.threadId,
+    surface: input.surface,
+    question: input.question,
+    route: "deterministic",
+    layer: "local",
+    reply: "",
+    cards: [],
+    actions: [],
+    toolsUsed: [],
+    tokensIn: 0,
+    tokensOut: 0,
+    provider: null,
+    model: null,
+    estimatedCostUsd: 0,
+    status: "ok",
+    error: null,
+    pendingToolCalls: [],
+    llmConversation: [],
+    llmSteps: 0,
+    escapedPending: null,
+  };
+  if (deps.pendingTaskOverride !== undefined) {
+    invokeInput.pendingTask = deps.pendingTaskOverride;
+  }
+
+  const finalState = await app.invoke(invokeInput, { configurable: { thread_id: input.threadId } });
 
   return {
     route: finalState.route,
@@ -650,5 +1159,6 @@ export async function runAgentGraph(
     status: finalState.status,
     error: finalState.error,
     messages: finalState.messages,
+    pendingTask: finalState.pendingTask ?? null,
   };
 }
