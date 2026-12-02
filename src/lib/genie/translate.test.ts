@@ -17,8 +17,8 @@ describe("gírias e jeitos de falar", () => {
     expect(p("registra um gasto de 45 no uber")).toMatchObject({ kind: "spend", name: "uber", value: 45 });
     expect(p("saiu 120 no mercado")).toMatchObject({ kind: "spend", name: "mercado", value: 120 });
     expect(p("dei 40 no lava jato")).toMatchObject({ kind: "spend", name: "lava jato", value: 40 });
-    expect(p("marca a luz como paga")).toEqual({ kind: "spend", name: "luz", value: null, group: null });
-    expect(p("a internet já tá paga")).toMatchObject({ kind: "spend", name: "internet", value: null });
+    expect(p("marca a luz como paga")).toEqual({ kind: "markPaid", name: "luz", group: null });
+    expect(p("a internet já tá paga")).toMatchObject({ kind: "markPaid", name: "internet", group: null });
   });
 
   it("renda", () => {

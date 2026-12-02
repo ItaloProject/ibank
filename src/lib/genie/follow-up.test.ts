@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { dayYieldReply } from "@/lib/genie/local-answer";
+import { dayYieldReply, followUpAmountReply } from "@/lib/genie/local-answer";
+import { parseGenie } from "@/lib/genie/parse";
+import { answer, answerMarkdown, type PlanSnapshot } from "@/lib/genie/answer";
 import { matchLocalPortfolio, type LocalPortfolio } from "@/lib/bot-local";
 
 const CDI = 14.9;
@@ -40,5 +42,57 @@ describe("reserva e emergência sozinhas", () => {
       expect(p?.kind).toBe("text");
       if (p?.kind === "text") expect(p.text).toMatch(/6 meses/);
     }
+  });
+});
+
+describe("lacunas fechadas no motor determinístico (Fase 1)", () => {
+  const PLAN: PlanSnapshot = {
+    month: "2026-12",
+    monthLabel: "dezembro 2026",
+    salary: 6000,
+    groups: [{ id: "g1", name: "CASA" }, { id: "g2", name: "LAZER" }],
+    items: [{ id: "i1", name: "Aluguel", groupId: "g1", type: "fixo", planned: 2500, actual: 2500 }],
+  };
+
+  it("follow-up curto 'e se fosse 2 mil?' recalcula ou pede contexto sem ir para web", () => {
+    const withPrev = followUpAmountReply("e se fosse 2 mil?", CDI, "quanto rende 1000 em 30 dias no CDI?");
+    expect(withPrev).not.toBeNull();
+    expect(answerMarkdown(withPrev!)).toContain("2.000,00");
+
+    const noPrev = followUpAmountReply("e se fosse 2 mil?", CDI, null);
+    expect(noPrev).not.toBeNull();
+    expect(answerMarkdown(noPrev!)).toContain("2.000,00");
+  });
+
+  it("'posso comprar um celular de 3 mil parcelado?' simula sem lançar gasto", () => {
+    const cmd = parseGenie("posso comprar um celular de 3 mil parcelado?", ["CASA", "LAZER"], CDI);
+    expect(cmd.kind).toBe("canAfford");
+    const ans = answer(cmd, PLAN, CDI);
+    expect(ans).not.toBeNull();
+    expect(answerMarkdown(ans!)).toContain("3.000");
+  });
+
+  it("'marca a luz como paga' gera comando markPaid (nunca spend)", () => {
+    const cmd = parseGenie("marca a luz como paga", ["CASA"], CDI);
+    expect(cmd).toEqual({ kind: "markPaid", name: "luz", group: null });
+  });
+
+  it("'quanto vou ter se guardar 500 por mês durante 5 anos?' usa 100% CDI estimado", () => {
+    const cmd = parseGenie("quanto vou ter se guardar 500 por mês durante 5 anos?", ["CASA"], CDI);
+    expect(cmd.kind).toBe("compound");
+    if (cmd.kind === "compound") {
+      expect(cmd.monthly).toBe(500);
+      expect(cmd.months).toBe(60);
+      expect(cmd.rateLabel).toContain("estimado");
+    }
+  });
+
+  it("'quanto preciso investir por mês pra ter 5 mil de renda passiva?' calcula meta e aportes", () => {
+    const cmd = parseGenie("quanto preciso investir por mês pra ter 5 mil de renda passiva?", ["CASA"], CDI);
+    expect(cmd.kind).toBe("freedom");
+    const ans = answer(cmd, PLAN, CDI);
+    expect(ans).not.toBeNull();
+    expect(ans!.value).toContain("/mês");
+    expect(answerMarkdown(ans!)).toContain("1.500.000");
   });
 });

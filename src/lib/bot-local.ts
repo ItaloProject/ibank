@@ -4,6 +4,7 @@
  */
 
 import { reservaAdviceText } from "@/lib/plan-view";
+import { complianceRefusal, curatedKnowledgeReply, idleCashSlotReply } from "@/lib/ai/knowledge";
 
 export type LocalHolding = { ticker: string; kind: string; value: number };
 export type LocalSource = { nome: string; tipo: string; capital: number; rendaMensal: number };
@@ -44,6 +45,8 @@ export const MOVER_DINHEIRO_RESPOSTA =
 export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): LocalHit | null {
   const t = norm(question);
   if (MOVER_DINHEIRO.test(t)) return { kind: "text", text: MOVER_DINHEIRO_RESPOSTA, followups: ["visao", "rebal"] };
+  const refusal = complianceRefusal(question);
+  if (refusal) return { kind: "text", text: refusal, followups: ["rebal", "visao"] };
   const bolsa = ctx.holdings.filter((h) => /^(Ação|FII|ETF)$/i.test(h.kind));
   const totalBolsa = bolsa.reduce((s, h) => s + h.value, 0);
   const fiis = ctx.holdings.filter((h) => /FII/i.test(h.kind));
@@ -131,6 +134,12 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
     };
   }
 
+  const idleCash = idleCashSlotReply(question, {
+    hasEmergenciaCaixinha: Boolean(ctx.hasEmergenciaCaixinha),
+    grandTotal: ctx.grandTotal,
+  });
+  if (idleCash) return { kind: "text", text: idleCash, followups: ["rebal", "visao"] };
+
   if (/saldo em conta|dinheiro parado|quanto (tem|ha|tenho) (na )?conta\b/.test(t)) {
     const text = saldo
       ? `Você tem **${brl(saldo.capital)}** em saldo em conta. Esse valor não rende: o plano sugere aplicar pelo rebalanceamento.`
@@ -138,7 +147,7 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
     return { kind: "text", text, followups: ["rebal", "visao"] };
   }
 
-  if (/renda (passiva|mensal)|quanto (eu )?recebo|proventos?|dividendos?/.test(t) && !/falta|meta/.test(t)) {
+  if (/renda (passiva|mensal)|quanto (eu )?recebo|proventos?|dividendos?/.test(t) && !/falta|meta|preciso|para ter|pra ter|\d/.test(t)) {
     const linhas = ctx.sources
       .filter((s) => s.rendaMensal > 0)
       .map((s) => `- **${s.nome}** (${s.tipo}): +${brl(s.rendaMensal)}/mês`);
@@ -197,6 +206,9 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
   // Reserva: Tesouro Selic vs CDB diário (e “não use poupança”) — resposta pronta, sem IA.
   const reservaChoice = matchReservaProductChoice(t, Boolean(ctx.hasEmergenciaCaixinha));
   if (reservaChoice) return reservaChoice;
+
+  const curated = curatedKnowledgeReply(question, { hasEmergenciaCaixinha: Boolean(ctx.hasEmergenciaCaixinha) });
+  if (curated) return { kind: "text", text: curated, followups: ["rebal", "visao"] };
 
   return null;
 }

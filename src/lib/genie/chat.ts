@@ -1,11 +1,12 @@
 import { normalize } from "./calc";
 import type { GenieAnswer } from "./answer";
 
-export type ChatTopic = "greet" | "howAreYou" | "thanks" | "ack" | "praise" | "complaint" | "who" | "bye" | "laugh" | "test";
+export type ChatTopic = "greet" | "howAreYou" | "thanks" | "ack" | "praise" | "complaint" | "simplify" | "who" | "bye" | "laugh" | "test";
 
 const TOPICS: [ChatTopic, RegExp][] = [
   ["who", /\b(?:quem (?:e|es) (?:voce|vc|tu)|o que (?:e|es) (?:voce|vc)|qual (?:e )?(?:o )?seu nome|como (?:voce|vc) se chama|(?:voce|vc) e (?:um |uma )?(?:robo|ia|humano|pessoa|inteligencia artificial|bot))\b/],
   ["howAreYou", /\b(?:tudo (?:bem|bom|certo|joia|tranquilo)|como (?:voce|vc) (?:esta|ta|vai)|como vai|como (?:esta|ta) (?:voce|vc))\b/],
+  ["simplify", /\b(?:nao entendi(?:\s+nada)?|explica\w* melhor|explica\w* de novo|fala\w* mais simples|mais simples|simplific\w*|em portugues claro|traduz\w* isso)\b/],
   ["complaint", /\b(?:burro|inutil|horrivel|pessimo|nao gostei|nao entende nada|nao serve|nao funciona|que droga|ruim demais)\b/],
   ["praise", /^(?:(?:voce|vc) e (?:muito |demais de )?(?:bom|boa|otimo|otima|incrivel|demais|top|fera|genial)|gostei(?: muito)?|adorei|amei|parabens|muito bom|excelente|sensacional|que incrivel)$/],
   ["thanks", /^(?:muito |muitissimo )?(?:obrigad[oa]|brigad[oa]|obg|valeu|vlw|agradeco|thanks|grato|grata)(?: (?:genio|muvo|demais|mesmo|pela ajuda|viu))*$/],
@@ -45,6 +46,8 @@ export function chatReply(topic: ChatTopic): GenieAnswer {
       return { title: "Obrigado! Fico feliz em ajudar.", chips: IDEAS };
     case "complaint":
       return { title: "Desculpe, ainda estou aprendendo.", note: "Escreva de outro jeito ou toque em um exemplo. Se eu entender a nova frase, aprendo para a próxima vez.", chips: ["ajuda", "resumo do mês"] };
+    case "simplify":
+      return { title: "Vou falar bem direto, sem termos difíceis.", note: "Me diga qual parte ficou confusa ou peça um exemplo com valor em reais (ex.: \"dá um exemplo de CDB\").", chips: ["ajuda", ...IDEAS.slice(0, 2)] };
     case "who":
       return {
         title: "Sou o Muvo Gênio, o assistente do seu planejamento.",
@@ -69,6 +72,7 @@ export function investorChatText(topic: ChatTopic): string {
     case "ack": return "Combinado! Se quiser, explico um termo ou comparo dois investimentos para você.";
     case "praise": return "Obrigado! Fico feliz em ajudar.";
     case "complaint": return "Desculpe, ainda estou aprendendo. Escreva de outro jeito ou toque em uma das sugestões abaixo.";
+    case "simplify": return "Claro, vamos sem termos difíceis! Me diga qual parte ficou confusa (ou mande o nome do termo ou um valor) que eu explico bem direto, com exemplo em reais.";
     case "who": return "Sou o assistente de investimentos do Muvo. Explico termos, faço contas de rendimento e de dívidas e analiso a sua carteira com os seus números.";
     case "bye": return "Até mais! Sua carteira fica salva aqui.";
     case "laugh": return "Bom te ver de bom humor!";

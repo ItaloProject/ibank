@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { consumeDailyQuota, recordBotFeedback } from "@/lib/bot-schema";
 import { feedbackText, looksUnanswered } from "@/lib/bot-feedback";
-import { detectIntent, keywordIntent, SOBRE_CARTEIRA, type Intent } from "@/lib/bot-intent";
+import { detectIntent, isPortfolioQuery, keywordIntent, type Intent } from "@/lib/bot-intent";
 import { msgToMarkdown } from "@/lib/bot-markdown";
 import { requireBotUser } from "@/lib/server/bot-auth";
 import { localBotReply, type LocalMessage } from "@/lib/server/bot-local";
@@ -70,7 +70,7 @@ export async function POST(request: Request) {
     }
 
     // Pergunta aberta sobre a carteira: o mesmo atalho de números que o site usa antes das respostas gerais.
-    if (intent === "help" && SOBRE_CARTEIRA.test(norm(last))) {
+    if (intent === "help" && isPortfolioQuery(last)) {
       const s = await getCachedSnapshot(auth.userId);
       const hit = localPortfolioHit(last, botContextFromSnapshot(s));
       if (hit?.kind === "text") return ok(hit.text, true);
@@ -81,7 +81,7 @@ export async function POST(request: Request) {
 
     const rates = await fetchMarketRates().catch(() => null);
     const cdi = rates?.cdiAnual ?? FALLBACK_CDI;
-    const local = await localBotReply(messages, cdi);
+    const local = await localBotReply(messages, cdi, rates ?? undefined);
     if (local.answered) return ok(local.text, true);
 
     // Último recurso: palavra-chave de uma tela da carteira.

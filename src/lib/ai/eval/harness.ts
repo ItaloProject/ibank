@@ -7,13 +7,14 @@
  * resolver. Quando o motor melhora (ou o agente entra), a camada muda e o teste obriga a atualizar o
  * dataset de propósito, com o ganho visível no diff.
  */
-import { detectIntent, keywordIntent, SOBRE_CARTEIRA } from "@/lib/bot-intent";
+import { detectIntent, isPortfolioQuery, keywordIntent } from "@/lib/bot-intent";
 import { matchLocalPortfolio, type LocalPortfolio } from "@/lib/bot-local";
 import { findTerms, termMarkdown } from "@/lib/glossary";
 import { answerMarkdown } from "@/lib/genie/answer";
 import { chatTopic, investorChatText, looksLikeWebQuestion } from "@/lib/genie/chat";
-import { dayYieldReply, financeReply, missingPeriodReply } from "@/lib/genie/local-answer";
+import { dayYieldReply, financeReply, followUpAmountReply, missingPeriodReply } from "@/lib/genie/local-answer";
 import { parseGenie } from "@/lib/genie/parse";
+import { complianceRefusal, curatedKnowledgeReply, idleCashSlotReply, marketRateReply } from "@/lib/ai/knowledge";
 import { PORTFOLIO_INTENTS } from "@/lib/server/bot-portfolio";
 
 /** Onde a pergunta é resolvida hoje. */
@@ -24,6 +25,10 @@ export type Camada =
   | "calculo"
   /** Definição de termo do glossário. */
   | "glossario"
+  /** Base curada de conhecimento (comparações, reserva, ajuda do produto, conformidade). */
+  | "conhecimento"
+  /** Taxas de mercado oficiais (CDI, Selic, IPCA). */
+  | "mercado"
   /** Números ou telas da carteira (Assistente Muvo). */
   | "carteira"
   /** Atalho de tela ou ação do app tratado no cliente (PDF, WhatsApp, trocar perfil). */
@@ -35,11 +40,14 @@ export type Camada =
   /** O motor não sabe: cai na ajuda genérica e vira `sem_resposta` em bot_feedback. */
   | "sem_resposta";
 
-export const CAMADAS: Camada[] = ["chat", "calculo", "glossario", "carteira", "atalho", "plano", "web", "sem_resposta"];
+export const CAMADAS: Camada[] = [
+  "chat", "calculo", "glossario", "conhecimento", "mercado", "carteira", "atalho", "plano", "web", "sem_resposta",
+];
 
 export type Superficie = "investimentos" | "planejamento";
 
 export const CDI_EVAL = 10;
+export const RATES_EVAL = { cdiAnual: CDI_EVAL, selicAnual: 10.1, ipca12m: 4.5, updatedAt: "2026-12-01T12:00:00Z", source: "bcb" };
 
 /** Carteira fixa de exemplo, para respostas que dependem dos números da pessoa serem reproduzíveis. */
 export const CARTEIRA_EVAL = {
@@ -69,20 +77,30 @@ function rotaInvestimentos(pergunta: string): Resultado {
   if (PORTFOLIO_INTENTS.includes(intent)) return { camada: "carteira", detalhe: `intent:${intent}` };
   if (intent !== "help") return { camada: "atalho", detalhe: `intent:${intent}` };
 
-  if (SOBRE_CARTEIRA.test(norm(pergunta))) {
+  if (isPortfolioQuery(pergunta)) {
     const hit = matchLocalPortfolio(pergunta, CARTEIRA_EVAL);
     if (hit?.kind === "text") return { camada: "carteira", detalhe: "texto", texto: hit.text };
     if (hit?.kind === "intent" && PORTFOLIO_INTENTS.includes(hit.intent)) return { camada: "carteira", detalhe: `intent:${hit.intent}` };
   }
 
+  const refusal = complianceRefusal(pergunta);
+  if (refusal) return { camada: "conhecimento", detalhe: "conformidade", texto: refusal };
+
+  const market = marketRateReply(pergunta, RATES_EVAL);
+  if (market) return { camada: "mercado", detalhe: "taxas", texto: market };
+
   const topic = chatTopic(pergunta);
   if (topic) return { camada: "chat", detalhe: topic, texto: investorChatText(topic) };
   const dias = dayYieldReply(pergunta, CDI_EVAL);
   if (dias) return { camada: "calculo", detalhe: "dias", texto: answerMarkdown(dias.answer) };
+  const curated = curatedKnowledgeReply(pergunta);
+  if (curated) return { camada: "conhecimento", detalhe: "curada", texto: curated };
   const termos = findTerms(pergunta);
   if (termos.length) return { camada: "glossario", detalhe: termos.map((t) => t.id).join(","), texto: termos.map(termMarkdown).join("\n\n") };
-  const conta = financeReply(pergunta, CDI_EVAL) ?? missingPeriodReply(pergunta);
+  const conta = financeReply(pergunta, CDI_EVAL) ?? missingPeriodReply(pergunta) ?? followUpAmountReply(pergunta, CDI_EVAL);
   if (conta) return { camada: "calculo", detalhe: "financeiro", texto: answerMarkdown(conta) };
+  const idle = idleCashSlotReply(pergunta);
+  if (idle) return { camada: "carteira", detalhe: "saldo_parado", texto: idle };
   if (looksLikeWebQuestion(pergunta) && !PESSOAL.test(pergunta)) return { camada: "web", detalhe: "pergunta geral" };
 
   const kw = keywordIntent(pergunta);
@@ -91,7 +109,7 @@ function rotaInvestimentos(pergunta: string): Resultado {
 }
 
 const KIND_CALCULO = new Set([
-  "calc", "compound", "installment", "save", "netYield", "dayYield", "compareYield", "equivalent",
+  "calc", "compound", "installment", "canAfford", "save", "netYield", "dayYield", "compareYield", "equivalent",
   "realReturn", "freedom", "budgetRule", "debt", "payOrInvest", "amortization",
 ]);
 
@@ -115,7 +133,9 @@ export function rotaLocal(pergunta: string, superficie: Superficie): Resultado {
 }
 
 /** Camadas que o motor de hoje resolve sozinho, sem LLM e sem pesquisa. */
-export const RESOLVIDAS_LOCALMENTE: Camada[] = ["chat", "calculo", "glossario", "carteira", "atalho", "plano"];
+export const RESOLVIDAS_LOCALMENTE: Camada[] = [
+  "chat", "calculo", "glossario", "conhecimento", "mercado", "carteira", "atalho", "plano",
+];
 
 export type Relatorio = {
   total: number;

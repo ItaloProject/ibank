@@ -21,6 +21,8 @@ export type GenieCommand =
    */
   | { kind: "focus"; group: string | null; real?: boolean; reset?: boolean }
   | { kind: "spend"; name: string; value: number | null; group: string | null; calc?: string }
+  | { kind: "markPaid"; name: string; group: string | null }
+  | { kind: "canAfford"; item: string; total: number; parcelas: number | null }
   | { kind: "createGroups"; names: string[] }
   | { kind: "addIncome"; description: string; value: number }
   | { kind: "query"; topic: "sobra" | "dia" | "gasto" | "renda" | "fixos" | "maiores" | "estourados" | "resumo" | "dicas"; target: string | null }
@@ -245,6 +247,7 @@ export function parseGenie(input: string, groups: string[], cdiAnual: number): G
   if (cmd.kind === "createGroups") return { ...cmd, names: cmd.names.map(recover) };
   if (cmd.kind === "addIncome") return { ...cmd, description: capitalize(recover(cmd.description.toLowerCase())) };
   if (cmd.kind === "spend") return { ...cmd, name: recover(cmd.name) };
+  if (cmd.kind === "markPaid") return { ...cmd, name: recover(cmd.name) };
   if (cmd.kind === "setPlanned") return { ...cmd, name: capitalize(recover(cmd.name)) };
   if (cmd.kind === "remove") return { ...cmd, target: recover(cmd.target) };
   if (cmd.kind === "draftItem") return { ...cmd, name: cmd.name && capitalize(recover(cmd.name)), group: cmd.group && recover(cmd.group) };
@@ -374,6 +377,16 @@ function parseRules(t: string, groups: string[], cdiAnual: number): GenieCommand
     if (value !== null && value > 0) return { kind: "addIncome", description: capitalize(desc), value };
   }
 
+  // Marcar item planejado como pago: "marca a luz como paga", "a internet já tá paga"
+  m = t.match(/^marcar_pago\s+(.+)$/);
+  if (m) {
+    const body = m[1].replace(/["“”'‘’]/g, " ").replace(/\s+/g, " ").trim();
+    const { list, group } = splitGroup(body, groups);
+    const name = cleanName(list.replace(/^(?:o|a|os|as|item|conta)\s+/, ""));
+    const g = group ? findGroup(group, groups) ?? group : null;
+    if (name && !/^\d/.test(name)) return { kind: "markPaid", name, group: g };
+  }
+
   // Gasto real: "gastei 50 no mercado", "paguei a moto"
   m = t.match(/^(gastei|gastamos|paguei|pagamos|pago|comprei|compramos|torrei|lancei|foi|foram|(?:um\s+)?gasto de|despesa de)\s+(.+)$/);
   if (m) {
@@ -461,6 +474,27 @@ function parseRules(t: string, groups: string[], cdiAnual: number): GenieCommand
     if (total && monthly) return { kind: "save", total, months: null, monthly };
   }
 
+  // Simulação de compra antes de lançar qualquer gasto: "posso comprar um celular de 3 mil parcelado?"
+  m = t.match(/^(?:sera que\s+)?(?:eu\s+)?(?:posso|consigo|da pra|daria pra|vale a pena|cabe no orcamento|compensa)\s+(?:comprar|adquirir|pegar|parcelar)\s+(.+)$/);
+  if (m && /\d/.test(m[1])) {
+    const body = m[1];
+    const parcM = body.match(/(\d+)\s*(?:x|vezes|parcelas|meses)\b/);
+    const parcelas = parcM ? Number(parcM[1]) : null;
+    const withoutParc = parcM ? body.replace(parcM[0], " ") : body;
+    const valM = withoutParc.match(new RegExp(String.raw`(${N})(?=$|\s|[,.;!?)])`));
+    const total = valM ? num(valM[1]) : null;
+    if (total && total > 0) {
+      const item = cleanName(
+        withoutParc
+          .replace(valM![0], " ")
+          .replace(/\b(?:parcelad[oa]|a vista|sem juros|com juros|em|de|por|reais|real|um|uma|o|a)\b/g, " ")
+          .replace(/\s+/g, " ")
+          .trim(),
+      ) || "compra";
+      return { kind: "canAfford", item, total, parcelas };
+    }
+  }
+
   // Financiamento ou parcelado com juros
   m = t.match(new RegExp(String.raw`(?:parcela|financ\w*|emprestimo|parcelar|parcelado)\D*?(${N})\s*(?:em|por)\s*(\d+)\s*(?:x|vezes|parcelas|meses)`));
   if (m) {
@@ -471,7 +505,7 @@ function parseRules(t: string, groups: string[], cdiAnual: number): GenieCommand
   }
 
   // Juros compostos e rendimento
-  const growthWords = /(juros compostos|rend\w*|investindo|aplicando|guardando|poupando|aportando|aplicar|investir)/.test(t);
+  const growthWords = /(juros compostos|rend\w*|investindo|aplicando|guardando|poupando|aportando|aplicar|investir|guardar|poupar|aportar)/.test(t);
   const monthlyAtRate = /%/.test(t) && /\b(?:por mes|ao mes|mensal|todo mes)\b/.test(t) && monthsFrom(t) !== null;
   if ((growthWords || monthlyAtRate) && /\d/.test(t)) {
     const months = monthsFrom(t);
@@ -481,9 +515,13 @@ function parseRules(t: string, groups: string[], cdiAnual: number): GenieCommand
       : rateFrom(t);
     const monthly = num(t.match(new RegExp(String.raw`(${N})\s*(?:reais\s*)?(?:por mes|ao mes|mensal|todo mes|mensais)`))?.[1]);
     const first = num(t.match(new RegExp(String.raw`(${N})(?!\s*%)`))?.[1]);
-    if (months && rate) {
+    const effectiveRate = rate ?? (months && monthly ? {
+      rateMonth: Math.pow(1 + cdiAnual / 100, 1 / 12) - 1,
+      label: `100% do CDI (${fmtPct(cdiAnual)} ao ano, estimado)`,
+    } : null);
+    if (months && effectiveRate) {
       const initial = monthly !== null && first === monthly ? 0 : first ?? 0;
-      if (monthly || initial) return { kind: "compound", monthly: monthly ?? 0, initial, rateMonth: rate.rateMonth, months, rateLabel: rate.label };
+      if (monthly || initial) return { kind: "compound", monthly: monthly ?? 0, initial, rateMonth: effectiveRate.rateMonth, months, rateLabel: effectiveRate.label };
     }
   }
 

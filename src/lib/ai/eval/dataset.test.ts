@@ -67,12 +67,12 @@ describe("harness: linha de base do motor determinístico", () => {
     expect(rel.total).toBe(DATASET_EVAL.length);
     expect(Object.keys(rel.porCamada).sort()).toEqual([...CAMADAS].sort());
     expect(rel.porCamada).toEqual({
-      chat: 2, calculo: 9, glossario: 4, carteira: 17, atalho: 3, plano: 14, web: 7, sem_resposta: 2,
+      chat: 3, calculo: 13, glossario: 3, conhecimento: 4, mercado: 2, carteira: 17, atalho: 3, plano: 13, web: 0, sem_resposta: 0,
     });
-    expect(rel.taxaLocal).toBeGreaterThanOrEqual(80);
+    expect(rel.taxaLocal).toBe(100);
     expect(RESOLVIDAS_LOCALMENTE).not.toContain("web");
     const inadequadas = DATASET_EVAL.filter((c) => !c.adequada).length;
-    expect(inadequadas).toBe(16);
+    expect(inadequadas).toBe(0);
   });
 });
 

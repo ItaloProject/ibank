@@ -25,8 +25,8 @@ export function canonicalize(input: string): string {
   sub(/^eu\s+(?=gastei|paguei|recebi|comprei)/, "");
 
   // "marca a luz como paga"
-  sub(/^(?:marca|marque|marcar|deixa|deixe|coloca|coloque)\s+(?:o\s+|a\s+)?(.+?)\s+como\s+pag[oa]s?$/, "paguei $1");
-  sub(/^(.+?)\s+(?:ja\s+)?(?:esta|ta|tá|foi|ficou)\s+pag[oa]$/, "paguei $1");
+  sub(/^(?:marca|marque|marcar|deixa|deixe|coloca|coloque)\s+(?:o\s+|a\s+)?(.+?)\s+como\s+pag[oa]s?$/, "marcar_pago $1");
+  sub(/^(.+?)\s+(?:ja\s+)?(?:esta|ta|tá|foi|ficou)\s+pag[oa]$/, "marcar_pago $1");
 
   // Gasto real
   sub(/^(?:rachei|desembolsei|deixei|larguei|queimei|meti|dei|gastou|gastaram|gastamos|gasto(?!\s+(?:real|reais)$)|tive um gasto de|tive gasto de|fiz uma compra de|fiz um gasto de|fiz uma comprinha de|comprinha de|compra de)\s+/, "gastei ");
@@ -116,8 +116,12 @@ function dice(a: Set<string>, b: Set<string>): number {
   return (2 * hit) / (a.size + b.size || 1);
 }
 
+const FEASIBILITY_QUESTION =
+  /\b(?:posso|consigo|da pra|daria pra|vale a pena|cabe no|caberia no|devo|compensa|sera que)\s+(?:comprar|parcelar|pagar|gastar|financiar)\b/;
+
 /** Tipo de pedido mais provável por palavras-chave e semelhança com frases-modelo; null se não houver confiança. */
 export function guessIntent(t: string): Intent | null {
+  if (FEASIBILITY_QUESTION.test(t)) return null;
   const shape = t.replace(new RegExp(N, "g"), "50");
   const grams = trigrams(shape);
   const scores = (Object.keys(BANK) as Intent[]).map((intent) => {

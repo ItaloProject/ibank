@@ -14,7 +14,7 @@ import { followUp, type GenieMemory } from "@/lib/genie/context";
 import { buildSearchQuery, looksLikeWebQuestion } from "@/lib/genie/chat";
 import { suggest } from "@/lib/genie/suggest";
 import { applyLearned, looksLikeRephrase, toTemplate, type LearnedPhrase } from "@/lib/genie/learn";
-import { answer, findItem, guessType, money, plain, termAnswer, type GenieAnswer, type PlanSnapshot } from "@/lib/genie/answer";
+import { answer, findItem, findItems, guessType, money, plain, termAnswer, type GenieAnswer, type PlanSnapshot } from "@/lib/genie/answer";
 import { asksExample, termById, termExample } from "@/lib/glossary";
 import type { ExpenseGroup, ExpenseItem } from "@/components/planejamento/group-section";
 import type { PlanIncome } from "@/components/planejamento/income-dialog";
@@ -32,6 +32,11 @@ type Msg =
       done?: boolean; exclude?: string; cancelled?: boolean;
       /** Grupo do último pedido, oferecido primeiro; "sim" escolhe ele. */
       suggested?: string;
+    }
+  | {
+      id: string; role: "pickItem"; prompt: string;
+      matches: { id: string; name: string; groupId: string; groupName: string; type: ItemType; planned: number; actual: number }[];
+      done?: boolean; cancelled?: boolean;
     }
   | { id: string; role: "ask"; prompt: string; hint?: string; chips?: string[] }
   /** Pergunta padrão ao lançar num grupo: os gastos já são reais? `batch` vazio é a pergunta ao fixar o grupo. */
@@ -494,6 +499,65 @@ export function PlanGenie(props: Props) {
     });
   }
 
+  async function markFoundItemPaid(found: { id: string; name: string; groupId: string; type: ItemType; planned: number; actual: number }) {
+    if (found.planned <= 0) {
+      return ask({ kind: "spendValue", name: found.name, group: groups.find((g) => g.id === found.groupId)?.name ?? null }, `Quanto você pagou em ${found.name}?`, "Só o valor, por exemplo 150.");
+    }
+    const prev = found.actual;
+    const next = found.planned;
+    const body = (actual: number) => ({ group_id: found.groupId, name: found.name, type: found.type, planned: found.planned, actual });
+    await api(`/api/plan-items/${found.id}`, "PATCH", body(next));
+    await reloadItems();
+    const groupName = groups.find((g) => g.id === found.groupId)?.name ?? "";
+    remember({
+      last: "spend",
+      group: groupName || mem.current.group,
+      target: { ...found, groupName, actual: next, field: "actual", base: 0 },
+    });
+    push({
+      id: uid(),
+      role: "action",
+      title: `${found.name} marcado como pago`,
+      lines: [
+        `Gasto ${money(prev)} → ${money(next)}`,
+        `Planejado ${money(found.planned)} quitado${groupName ? ` · ${groupName}` : ""}`,
+      ],
+      undo: async () => { await api(`/api/plan-items/${found.id}`, "PATCH", body(prev)); await reloadItems(); },
+    });
+  }
+
+  async function markItemPaid(cmd: Extract<GenieCommand, { kind: "markPaid" }>) {
+    const gid = cmd.group ? groups.find((g) => g.name === findGroup(cmd.group!, groupNames))?.id ?? null : null;
+    const matches = findItems(cmd.name, snapshot.items, gid);
+    if (!matches.length) {
+      showAnswer({ title: `Não encontrei "${cmd.name}" em ${monthLabel}.`, note: `Diga o valor para eu lançar, por exemplo "gastei 150 em ${cmd.name}".` });
+      return;
+    }
+    if (matches.length === 1) {
+      return markFoundItemPaid(matches[0]);
+    }
+    push({
+      id: uid(),
+      role: "pickItem",
+      prompt: `Encontrei ${matches.length} itens parecidos com "${cmd.name}". Qual você quer marcar como pago?`,
+      matches: matches.slice(0, 6).map((item) => ({
+        ...item,
+        groupName: groups.find((g) => g.id === item.groupId)?.name ?? "",
+      })),
+    });
+  }
+
+  async function pickItemClick(m: Extract<Msg, { role: "pickItem" }>, item: Extract<Msg, { role: "pickItem" }>["matches"][number]) {
+    if (m.done || busy) return;
+    patch(m.id, { done: true });
+    setBusy(true);
+    try {
+      await markFoundItemPaid(item);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function createGroups(names: string[]) {
     const fresh = names.filter((n) => !groupNames.some((g) => normalize(g) === normalize(n)));
     const existing = names.filter((n) => !fresh.includes(n));
@@ -778,6 +842,8 @@ export function PlanGenie(props: Props) {
     switch (cmd.kind) {
       case "addItems": return addItems(cmd);
       case "spend": return spend(cmd);
+      case "markPaid": return markItemPaid(cmd);
+      case "canAfford": return showAnswer(answer(cmd, snapshot, cdiAnual)!);
       case "createGroups":
         if (!cmd.names.length) {
           const ideas = GROUP_IDEAS.filter((g) => !groupNames.some((n) => normalize(n) === normalize(g))).slice(0, 5);
@@ -1132,7 +1198,9 @@ export function PlanGenie(props: Props) {
                       busy={busy}
                       active={m.role === "ask" ? !!pending && m.id === lastAskId : m.id === msgs[msgs.length - 1]?.id}
                       onPick={pickGroup}
+                      onPickItem={pickItemClick}
                       onCancel={(p) => patch(p.id, { done: true, cancelled: true })}
+                      onCancelPickItem={(p) => patch(p.id, { done: true, cancelled: true })}
                       onReal={realClick}
                       onUndo={undo}
                       onConfirm={confirm}
@@ -1310,7 +1378,7 @@ export function PlanGenie(props: Props) {
 }
 
 function MessageView({
-  msg, groups, busy, active, onPick, onCancel, onReal, onUndo, onConfirm, onForget, onChip, onVote,
+  msg, groups, busy, active, onPick, onPickItem, onCancel, onCancelPickItem, onReal, onUndo, onConfirm, onForget, onChip, onVote,
 }: {
   onVote: (m: Extract<Msg, { role: "web" }>, vote: "up" | "down") => void;
   onForget: (m: Extract<Msg, { role: "learned" }>) => void;
@@ -1320,12 +1388,51 @@ function MessageView({
   busy: boolean;
   active: boolean;
   onPick: (m: Extract<Msg, { role: "pick" }>, group: string) => void;
+  onPickItem: (m: Extract<Msg, { role: "pickItem" }>, item: Extract<Msg, { role: "pickItem" }>["matches"][number]) => void;
   onCancel: (m: Extract<Msg, { role: "pick" }>) => void;
+  onCancelPickItem: (m: Extract<Msg, { role: "pickItem" }>) => void;
   onUndo: (m: Extract<Msg, { role: "action" }>) => void;
   onConfirm: (m: Extract<Msg, { role: "confirm" }>) => void;
   onChip: (text: string) => void;
 }) {
   switch (msg.role) {
+    case "pickItem":
+      return (
+        <div className="flex gap-2">
+          <div className="h-7 w-7 shrink-0 overflow-hidden rounded-full border bg-white">
+            <Image src="/bot/genio-avatar.webp" alt="" width={28} height={28} className="h-full w-full object-cover" />
+          </div>
+          <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border px-3.5 py-2.5">
+            <p className="text-sm font-semibold [overflow-wrap:anywhere]">{msg.prompt}</p>
+            {!msg.done && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {msg.matches.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onPickItem(msg, item)}
+                    className="inline-flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold transition-colors hover:bg-muted disabled:opacity-50"
+                  >
+                    {item.name}
+                    {item.groupName ? ` · ${item.groupName}` : ""}
+                    {item.planned > 0 ? ` (${money(item.planned)})` : ""}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onCancelPickItem(msg)}
+                  className="inline-flex min-h-9 items-center rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted"
+                >
+                  Cancelar
+                </button>
+              </div>
+            )}
+            {msg.cancelled && <p className="mt-1 text-xs text-muted-foreground">Cancelado.</p>}
+          </div>
+        </div>
+      );
     case "realAsk": {
       if (msg.done === "moved") return null;
       const n = msg.batch.length;

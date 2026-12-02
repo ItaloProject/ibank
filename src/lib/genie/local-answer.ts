@@ -1,7 +1,7 @@
 import { parseGenie, type GenieCommand } from "./parse";
 import { parseFinance, type FinanceCommand } from "./finance-parse";
 import { financeAnswer } from "./finance-answer";
-import { normalize } from "./calc";
+import { NUMBER_RE, normalize, parseNumber } from "./calc";
 import { answer, type GenieAnswer, type PlanSnapshot } from "./answer";
 import { chatTopic } from "./chat";
 import { findTerms } from "@/lib/glossary";
@@ -79,6 +79,59 @@ function followUpDays(t: string, prev?: DayYield | null): DayYield | null {
   const uteis = !!m[3];
   const days = uteis ? Math.round((n * 7) / 5) : m[2].startsWith("semana") ? n * 7 : n;
   return { ...prev, days, businessDays: uteis ? n : null };
+}
+
+/**
+ * Follow-up curto só de valor ("e se fosse 2 mil?", "e com 5000?"):
+ * reaproveita a conta anterior quando existe, ou pede o prazo/produto sem cair na pesquisa web.
+ */
+export function followUpAmountReply(text: string, cdi: number, prevText?: string | null): GenieAnswer | null {
+  const t = normalize(text).replace(/[?!.]+$/, "").trim();
+  const m = t.match(
+    new RegExp(String.raw`^(?:e\s+)?(?:se\s+(?:fosse|for|eu\s+(?:colocar|aplicar|investir|guardar|tivesse|tiver))|com|para|pra)\s+(?:r\$\s*)?(${NUMBER_RE})$`),
+  );
+  if (!m) return null;
+  const amount = parseNumber(m[1]);
+  if (!amount || amount <= 0) return null;
+
+  if (prevText) {
+    const prevNorm = normalize(prevText).replace(/[?!.]+$/, "").trim();
+    const prevFinance = parseFinance(prevNorm);
+    if (prevFinance) {
+      if (prevFinance.kind === "dayYield" || prevFinance.kind === "netYield") {
+        return financeAnswer({ ...prevFinance, amount }, cdi, null);
+      }
+      if (prevFinance.kind === "debt") {
+        return financeAnswer({ ...prevFinance, amount }, cdi, null);
+      }
+      if (prevFinance.kind === "amortization") {
+        return financeAnswer({ ...prevFinance, principal: amount }, cdi, null);
+      }
+      if (prevFinance.kind === "freedom") {
+        return financeAnswer({ ...prevFinance, monthly: amount }, cdi, null);
+      }
+    }
+    const prevCmd = parseGenie(prevText, [], cdi);
+    if (prevCmd.kind === "compound") {
+      return answer(
+        prevCmd.monthly ? { ...prevCmd, monthly: amount } : { ...prevCmd, initial: amount },
+        NO_PLAN,
+        cdi,
+      );
+    }
+    if (prevCmd.kind === "installment") {
+      return answer({ ...prevCmd, principal: amount }, NO_PLAN, cdi);
+    }
+    if (prevCmd.kind === "save") {
+      return answer({ ...prevCmd, total: amount }, NO_PLAN, cdi);
+    }
+  }
+
+  const fmt = amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  return {
+    title: `Simular com ${fmt}`,
+    text: `Para simular **${fmt}**, diga o prazo e o produto (por exemplo: "quanto rendem ${m[1]} no CDB a 100% do CDI em 30 dias?").`,
+  };
 }
 
 /** O assistente de investimentos já responde sozinho: conversa curta, termo do glossário ou conta pronta. */

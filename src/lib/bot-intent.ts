@@ -60,6 +60,9 @@ const QUESTION = /\?\s*$|^(o que|oque|como|por ?que|pq|qual|quais|quanto|quando|
 const TEMPLATE_QUESTION =
   /quanto falta|qnto falta|quando chego|que ano chego|onde (devo |posso )?(aportar|investir|aplicar|colocar)|(o que|oque) (devo |posso )?(aportar|investir|aplicar)|(aportar|investir|aplicar).{0,24}(este|esse|hoje|agora)|tenho (algum )?aviso|tem (algum )?(aviso|alerta)|avisos?\b|alerta|como rebalanc|equilibrar|alocar|fundos? imobili|\bfiis?\b|manda no (zap|wpp|whats)|baixar|gera o pdf|meu pdf|\bvisao\b|\bmeu perfil\b/;
 
+const ASKING_RECOMMENDATION =
+  /\b(?:qual|quais|que)\s+(?:\w+\s+){0,2}(?:fiis?|fundos?\s+imobili\w*|acoes|acao|ativo|papel|etfs?|bdrs?|cripto\w*)\b.*\b(?:comprar|vender|pegar|escolher|investir|aplicar|recomenda\w*|indica\w*)\b|\b(?:qual|quais)\s+(?:comprar|vender|escolher|pegar)\b/;
+
 /**
  * Atalhos para pedidos curtos e diretos ("rebalancear", "meu PDF"); perguntas e mensagens longas vão para a IA ("help").
  * Mudança para um perfil citado ("quero mudar para arrojado", "e se eu fosse agressivo?") abre o caminho calculado.
@@ -67,6 +70,7 @@ const TEMPLATE_QUESTION =
 export function detectIntent(raw: string): Intent {
   const t = normalize(raw);
   const words = t.split(/\s+/).length;
+  if (ASKING_RECOMMENDATION.test(t)) return "help";
   if (words <= 16 && keywordIntent(t) === "transicao") return "transicao";
   // Antes da checagem de pergunta: "como é calculada a minha meta?" é pergunta, mas pede a explicação da meta.
   if (keywordIntent(t) === "explica_meta") return "explica_meta";
@@ -78,4 +82,12 @@ export function detectIntent(raw: string): Intent {
 }
 
 /** Pergunta que pode falar da carteira da pessoa: só nesses casos o servidor carrega o snapshot. */
-export const SOBRE_CARTEIRA = /\b(minha|meu|minhas|meus|tenho|quanto|carteira|renda|reserva|turbo|caixinha|saldo|bolsa|fiis?|acoes|patrimonio|aviso|alerta|meta|rebalanc|aporte|onde|visao|resumo|score|proventos?|dividend\w*|prejuizo|resultado|vender|fazer|proxima|comeco|ajuda|fixa|prefixad)\b|\b[a-z]{4}\d{1,2}\b/;
+export const SOBRE_CARTEIRA = /\b(minha|meu|minhas|meus|tenho|quanto|carteira|renda|reserva|turbo|caixinha|saldo|parados?|bolsa|fiis?|acoes|patrimonio|aviso|alerta|meta|rebalanc|aporte|onde|visao|resumo|score|proventos?|dividend\w*|prejuizo|resultado|vender|fazer|proxima|comeco|ajuda|fixa|prefixad)\b|\b[a-z]{4}\d{1,2}\b/;
+
+/** Exclui pedidos de suporte/assinatura que citam "minha" ("como cancelo minha assinatura?") sem falar de carteira. */
+export function isPortfolioQuery(raw: string): boolean {
+  const t = normalize(raw);
+  if (/\b(?:assinatura|mensalidade|desassin\w*)\b/.test(t)) return false;
+  if (/\b(?:cancel\w*|encerr\w*|parar de pagar)\b.*\b(?:plano|muvo)\b/.test(t)) return false;
+  return SOBRE_CARTEIRA.test(t);
+}
