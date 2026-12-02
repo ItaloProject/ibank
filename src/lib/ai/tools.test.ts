@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runBotTool } from "@/lib/bot-tools";
+import { BOT_TOOLS, runBotTool, TOOL_RISK } from "@/lib/ai/tools";
 
 const CDI = 10;
 
@@ -46,5 +46,10 @@ describe("ferramentas do assistente", () => {
 
   it("ferramenta desconhecida é recusada", () => {
     expect(runBotTool("apagar_carteira", {}, CDI)).toMatch(/^Erro/);
+  });
+
+  it("toda ferramenta declara risco e nenhuma escreve nem movimenta dinheiro", () => {
+    for (const t of BOT_TOOLS) expect(TOOL_RISK[t.name]).toBe("read");
+    expect(Object.keys(TOOL_RISK).sort()).toEqual(BOT_TOOLS.map((t) => t.name).sort());
   });
 });

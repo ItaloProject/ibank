@@ -33,9 +33,17 @@ function norm(raw: string): string {
 const brl = (n: number) =>
   n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
+/** Ordem para mexer no dinheiro ("compra 100 ITUB4", "resgata tudo", "transfere 500"); só verbos no imperativo, para não pegar "venda de FII é isenta?". */
+const MOVER_DINHEIRO =
+  /^(?:(?:por favor|pf|pode|consegue|me ajuda a)\s+)?(?:compra|compre|vende|transfere|transfira|resgata|saca|saque|aplica|aplique|investe|invista|move|mova)\b|^quero\s+(?:comprar|vender|transferir|resgatar|sacar|aplicar)\b/;
+
+export const MOVER_DINHEIRO_RESPOSTA =
+  "Eu não movimento o seu dinheiro: não compro, vendo, resgato nem transfiro por você. Faço as contas, mostro os números da sua carteira e levo você até a tela certa para fazer isso com segurança.";
+
 /** Detecta pedidos de números da carteira e devolve texto pronto ou um atalho de tela. */
 export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): LocalHit | null {
   const t = norm(question);
+  if (MOVER_DINHEIRO.test(t)) return { kind: "text", text: MOVER_DINHEIRO_RESPOSTA, followups: ["visao", "rebal"] };
   const bolsa = ctx.holdings.filter((h) => /^(Ação|FII|ETF)$/i.test(h.kind));
   const totalBolsa = bolsa.reduce((s, h) => s + h.value, 0);
   const fiis = ctx.holdings.filter((h) => /FII/i.test(h.kind));

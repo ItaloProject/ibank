@@ -12,7 +12,7 @@ export default function PoliticaPrivacidadePage() {
         </Link>
 
         <h1 className="text-2xl md:text-3xl font-bold mb-2">Política de Privacidade</h1>
-        <p className="text-sm text-zinc-500 mb-10">Última atualização: 20 de novembro de 2026</p>
+        <p className="text-sm text-zinc-500 mb-10">Última atualização: 2 de dezembro de 2026</p>
 
         <div className="space-y-8 text-sm text-zinc-300 leading-relaxed">
           <section>
@@ -114,6 +114,29 @@ export default function PoliticaPrivacidadePage() {
               de análise de terceiros. Se você clicar em um anúncio do Instagram ou do Facebook, a Meta registra
               esse clique de acordo com a política dela, fora do nosso site. Se isso mudar, atualizaremos esta
               política antes.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="text-base font-semibold text-white mb-2">9. Assistentes do MUVO, inteligência artificial e seus dados</h2>
+            <p>
+              O Assistente Muvo e o Muvo Gênio respondem com cálculos e regras do próprio MUVO, usando os dados
+              que você cadastrou, e não enviam as suas conversas para um provedor de inteligência artificial.
+              Quando uma pergunta geral precisa de pesquisa na web, enviamos a um serviço de busca (Tavily) só o
+              texto da pergunta, depois de remover CPF, e-mail, telefone, números de cartão e senhas, e nunca os
+              seus valores ou lançamentos.
+            </p>
+            <p className="mt-3">
+              Se passarmos a usar um modelo de inteligência artificial de um provedor externo, ele será
+              contratado em plano de API que não treina com os dados dos clientes, e antes de cada envio
+              removeremos dados pessoais e mandaremos só o mínimo necessário para responder: seu primeiro nome,
+              os valores e as posições da pergunta. Você poderá desligar esse uso e apagar o histórico e a memória
+              do assistente nas configurações, e avisaremos por aqui antes da mudança.
+            </p>
+            <p className="mt-3">
+              Guardamos as perguntas que o assistente não soube responder e as que você marca com 👎 para
+              melhorá-lo, também sem dados pessoais. O MUVO não movimenta o seu dinheiro e não é recomendação
+              individual de investimento: as respostas são informativas e educativas.
             </p>
           </section>
         </div>

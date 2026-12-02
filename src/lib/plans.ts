@@ -3,8 +3,11 @@
  *
  * - gratuito: permanente, com limites (Play Store / freemium)
  * - teste: 3 dias com tudo liberado (entrada Google)
- * - assinante: pago, app completo sem bot
- * - completo: pago, app + bot
+ * - assinante: pago, app completo sem bot, sem pesquisa de mercado com IA
+ * - completo: pago, app + bot + pesquisa de mercado com IA
+ *
+ * Nomes que o usuário vê: Grátis, Teste grátis, Assinante e Completo. Toda mensagem de bloqueio
+ * deve usar esses nomes (veja `upgradeMessage`).
  */
 
 export const PLANO_GRATUITO = "gratuito";
@@ -27,18 +30,40 @@ export type PlanLimits = {
   investmentAccounts: number | null;
 };
 
+/** Cotas diárias por usuário (janela de 24h, contadas em `bot_usage`). 0 = recurso indisponível no plano. */
+export type PlanQuotas = {
+  /** Mensagens ao Assistente Muvo (motor determinístico, custo ~0). */
+  botMessagesPerDay: number;
+  /** Pesquisas na web do Muvo Gênio (cota gratuita única do Tavily, protegida também por teto global). */
+  marketSearchesPerDay: number;
+  /**
+   * Turnos do agente com IA (LLM). Reservado: ainda não é consumido por nenhuma rota, porque o LLM
+   * segue desligado em produção. Existe para o teto de custo já nascer definido por plano.
+   */
+  aiTurnsPerDay: number;
+};
+
 export type PlanEntitlements = {
   plan: PlanId;
   /** Acesso ao app (não fica na tela de bloqueio). */
   appAccess: boolean;
+  /** Assistente Muvo, relatório e WhatsApp: planos Completo, Teste grátis e Admin. */
   bot: boolean;
-  /** Pesquisa de mercado / análise com IA. */
+  /** Pesquisa de mercado / análise com IA: mesmos planos do bot. */
   marketAi: boolean;
   /** Imposto de renda detalhado. */
   impostos: boolean;
   limits: PlanLimits;
+  quotas: PlanQuotas;
   label: string;
 };
+
+const NO_QUOTAS: PlanQuotas = { botMessagesPerDay: 0, marketSearchesPerDay: 0, aiTurnsPerDay: 0 };
+
+const COMPLETO_QUOTAS: PlanQuotas = { botMessagesPerDay: 60, marketSearchesPerDay: 10, aiTurnsPerDay: 40 };
+
+/** Teste de 3 dias: mesmas mensagens do Completo (não custam nada), mas IA e pesquisa mais conservadoras. */
+const TRIAL_QUOTAS: PlanQuotas = { botMessagesPerDay: 60, marketSearchesPerDay: 5, aiTurnsPerDay: 15 };
 
 const UNLIMITED: PlanLimits = {
   planGroups: null,
@@ -59,6 +84,7 @@ const FULL_NO_BOT: PlanEntitlements = {
   marketAi: false,
   impostos: true,
   limits: UNLIMITED,
+  quotas: NO_QUOTAS,
   label: "Assinante",
 };
 
@@ -69,6 +95,7 @@ const FULL_WITH_BOT: PlanEntitlements = {
   marketAi: true,
   impostos: true,
   limits: UNLIMITED,
+  quotas: COMPLETO_QUOTAS,
   label: "Completo",
 };
 
@@ -79,6 +106,7 @@ const FREE: PlanEntitlements = {
   marketAi: false,
   impostos: false,
   limits: FREE_LIMITS,
+  quotas: NO_QUOTAS,
   label: "Grátis",
 };
 
@@ -89,6 +117,7 @@ const TRIAL: PlanEntitlements = {
   marketAi: true,
   impostos: true,
   limits: UNLIMITED,
+  quotas: TRIAL_QUOTAS,
   label: "Teste grátis",
 };
 
@@ -135,4 +164,17 @@ export function freeLimitMessage(kind: keyof PlanLimits): string {
     investmentAccounts: `No plano grátis você pode ter até ${n} contas de investimento. Assine para liberar sem limite.`,
   };
   return mapa[kind];
+}
+
+export type PaidFeature = "bot" | "marketAi" | "impostos";
+
+const UPGRADE_MESSAGES: Record<PaidFeature, string> = {
+  bot: "O Assistente Muvo faz parte do plano Completo.",
+  marketAi: "A pesquisa de mercado com IA faz parte do plano Completo.",
+  impostos: "O módulo de Imposto de Renda está nos planos Assinante e Completo.",
+};
+
+/** Mensagem de bloqueio com os nomes reais dos planos; igual em toda rota e na tela. */
+export function upgradeMessage(feature: PaidFeature): string {
+  return UPGRADE_MESSAGES[feature];
 }

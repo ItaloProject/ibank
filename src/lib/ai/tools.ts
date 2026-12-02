@@ -1,8 +1,11 @@
 /**
  * Ferramentas do assistente com IA: cálculos de aplicação feitos pelo próprio app, para que o modelo
  * explique o número em vez de fazer a conta de cabeça. Mesmo motor das respostas locais.
+ *
+ * Toda ferramenta declara seu nível de risco em `TOOL_RISK` (matriz de autonomia do plano do robô).
+ * Hoje só existe "read"; nenhuma ferramenta escreve dados nem movimenta dinheiro.
  */
-import type { ToolDef } from "@/lib/server/llm";
+import type { ToolDef } from "@/lib/ai/llm";
 import { financeAnswer } from "@/lib/genie/finance-answer";
 import type { FinanceCommand } from "@/lib/genie/finance-parse";
 import type { Product } from "@/lib/finance-calc";
@@ -49,6 +52,15 @@ export const BOT_TOOLS: ToolDef[] = [
     input_schema: { type: "object", properties: {} },
   },
 ];
+
+export type ToolRisk = "read" | "write_reversible" | "write_confirm" | "redirect_only";
+
+/** Nível de autonomia de cada ferramenta, aplicado no código do servidor e não só no prompt. */
+export const TOOL_RISK: Record<string, ToolRisk> = {
+  calcular_aplicacao_dias: "read",
+  calcular_aplicacao_meses: "read",
+  consultar_cdi: "read",
+};
 
 type Args = Record<string, unknown>;
 

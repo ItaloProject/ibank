@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { dayYieldReply } from "@/lib/genie/local-answer";
 import { matchLocalPortfolio, type LocalPortfolio } from "@/lib/bot-local";
-import { runBotTool } from "@/lib/bot-tools";
+import { runBotTool } from "@/lib/ai/tools";
 
 const CDI = 10;
 const carteira = {

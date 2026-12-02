@@ -13,4 +13,8 @@ describe("bot feedback", () => {
     expect(feedbackText(42)).toBe("");
     expect(feedbackText("a".repeat(3000))).toHaveLength(2000);
   });
+
+  it("não guarda dados pessoais da pergunta", () => {
+    expect(feedbackText("manda pro ana@x.com, cpf 529.982.247-25, zap (11) 91234-5678")).toBe("manda pro [EMAIL], cpf [CPF], zap [TELEFONE]");
+  });
 });

@@ -68,7 +68,7 @@ export function SubscriptionGate() {
       </button>
       <p className="text-[11px] text-muted-foreground text-center mt-2 max-w-sm leading-relaxed">
         Plano gratuito permanente: planejamento e investimentos básicos.
-        Bot, IA de mercado e IR completo ficam nos planos pagos.
+        O Assistente Muvo e a pesquisa de mercado ficam no Completo; o IR completo, no Assinante e no Completo.
       </p>
 
       <a

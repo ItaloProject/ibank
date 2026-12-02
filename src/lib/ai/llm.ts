@@ -1,15 +1,35 @@
 /**
- * Chamada de modelo de linguagem, usando o provedor configurado:
- * ANTHROPIC_API_KEY (Claude) ou OPENAI_API_KEY (GPT). Modelo ajustável por env.
+ * Único ponto de saída para modelo de linguagem (LLM). Regras da camada:
+ *
+ * - **Desligado por padrão.** Só chama o provedor com `MUVO_LLM_ENABLED=1` além da chave
+ *   (ANTHROPIC_API_KEY ou OPENAI_API_KEY). Ter a chave no ambiente não basta.
+ * - **PII nunca sai.** Todo texto (sistema, mensagens e resultados de ferramenta) passa por
+ *   `sanitizePii` antes de ir ao provedor. Quem monta o contexto ainda deve enviar só primeiro nome,
+ *   valores agregados e IDs opacos (veja docs/ia-privacidade-pii.md).
+ * - **Só API sem treinamento.** O provedor precisa estar em plano de API sem uso dos dados para treino
+ *   (e, quando disponível, retenção zero). Não use endpoints de consumo.
  */
+import { redactPii } from "@/lib/ai/pii";
+
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 export type ToolDef = { name: string; description: string; input_schema: Record<string, unknown> };
 
+export function llmEnabled(): boolean {
+  const v = process.env.MUVO_LLM_ENABLED?.trim().toLowerCase();
+  return v === "1" || v === "true";
+}
+
 export function llmProvider(): "anthropic" | "openai" | null {
+  if (!llmEnabled()) return null;
   if (process.env.ANTHROPIC_API_KEY?.trim()) return "anthropic";
   if (process.env.OPENAI_API_KEY?.trim()) return "openai";
   return null;
+}
+
+/** Remove PII do texto de cada mensagem antes de montar o corpo da requisição. */
+export function sanitizeMessages(messages: ChatMessage[]): ChatMessage[] {
+  return messages.map((m) => ({ role: m.role, content: redactPii(m.content) }));
 }
 
 function anthropicModel(): string {
@@ -39,8 +59,10 @@ function textOf(content: any[]): string {
   return (content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n").trim();
 }
 
-export async function completeChat(system: string, messages: ChatMessage[], maxTokens = 900): Promise<string> {
+export async function completeChat(rawSystem: string, rawMessages: ChatMessage[], maxTokens = 900): Promise<string> {
   const provider = llmProvider();
+  const system = redactPii(rawSystem);
+  const messages = sanitizeMessages(rawMessages);
   if (provider === "anthropic") {
     const data = await anthropicCall({ max_tokens: maxTokens, system, messages });
     return textOf(data?.content);
@@ -61,7 +83,7 @@ export async function completeChat(system: string, messages: ChatMessage[], maxT
     if (!res.ok) throw new Error(data?.error?.message ?? `OpenAI ${res.status}`);
     return String(data?.choices?.[0]?.message?.content ?? "").trim();
   }
-  throw new Error("Nenhum provedor de IA configurado");
+  throw new Error(llmEnabled() ? "Nenhum provedor de IA configurado" : "IA desligada (MUVO_LLM_ENABLED)");
 }
 
 /**
@@ -69,13 +91,16 @@ export async function completeChat(system: string, messages: ChatMessage[], maxT
  * próprio app e devolve o resultado, até a resposta final. Sem Claude, cai no texto puro.
  */
 export async function completeChatWithTools(
-  system: string,
-  messages: ChatMessage[],
+  rawSystem: string,
+  rawMessages: ChatMessage[],
   tools: ToolDef[],
   run: (name: string, input: unknown) => Promise<string>,
   { maxSteps = 4, maxTokens = 900 }: { maxSteps?: number; maxTokens?: number } = {},
 ): Promise<string> {
-  if (llmProvider() !== "anthropic") return completeChat(system, messages, maxTokens);
+  if (llmProvider() !== "anthropic") return completeChat(rawSystem, rawMessages, maxTokens);
+
+  const system = redactPii(rawSystem);
+  const messages = sanitizeMessages(rawMessages);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const convo: { role: "user" | "assistant"; content: any }[] = messages.map((m) => ({ role: m.role, content: m.content }));
@@ -89,7 +114,7 @@ export async function completeChatWithTools(
     for (const block of content) {
       if (block.type !== "tool_use") continue;
       const out = await run(block.name, block.input).catch((err: unknown) => `Erro: ${err instanceof Error ? err.message : "falha no cálculo"}`);
-      results.push({ type: "tool_result", tool_use_id: block.id, content: out });
+      results.push({ type: "tool_result", tool_use_id: block.id, content: redactPii(out) });
     }
     convo.push({ role: "user", content: results });
     last = [textOf(content)];
