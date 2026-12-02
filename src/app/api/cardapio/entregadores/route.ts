@@ -86,3 +86,20 @@ export async function PATCH(request: Request) {
     WHERE id = ${id} AND pizzaria_slug = ${slug}`;
   return json({ ok: true });
 }
+
+/** Exclui o cadastro de vez. Os pedidos antigos continuam, só ficam sem o nome do entregador. */
+export async function DELETE(request: Request) {
+  const usuario = await usuarioCardapio(request);
+  if (usuario instanceof NextResponse) return usuario;
+  const corpo = (await request.json().catch(() => null)) as { slug?: string; id?: string } | null;
+  const slug = corpo?.slug ?? "";
+  const id = corpo?.id ?? "";
+  if (!slugValido(slug) || !ID.test(id)) return json({ error: "Pedido inválido" }, 400);
+  if (!(await podeEditarPizzaria(usuario, slug))) return json({ error: "Sem permissão" }, 403);
+  const semPremium = await bloqueadoNoNormal(slug);
+  if (semPremium) return semPremium;
+
+  const apagados = await cardapioSql`DELETE FROM public.entregadores WHERE id = ${id} AND pizzaria_slug = ${slug} RETURNING id`;
+  if (apagados.length === 0) return json({ error: "Entregador não encontrado" }, 404);
+  return json({ ok: true });
+}
