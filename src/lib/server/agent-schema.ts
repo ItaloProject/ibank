@@ -136,3 +136,68 @@ export async function ensureAgentThread(
   const after = await sql`SELECT user_id FROM agent_threads WHERE thread_id = ${threadId} LIMIT 1`;
   return { ok: String(after[0]?.user_id) === userId, isNew: true };
 }
+
+export type RecordAgentRunInput = {
+  threadId: string;
+  userId: string;
+  surface: string;
+  route: string;
+  layer: string;
+  provider?: string | null;
+  model?: string | null;
+  tokensIn?: number;
+  tokensOut?: number;
+  estimatedCostUsd?: number;
+  latencyMs: number;
+  ttftMs?: number | null;
+  tools?: unknown[];
+  status: string;
+  error?: string | null;
+  questionPreview: string;
+  feedbackId?: number | null;
+};
+
+/** Grava uma execução do agente em `agent_runs` e devolve o ID gerado. */
+export async function recordAgentRun(input: RecordAgentRunInput): Promise<number | null> {
+  await ensureAgentSchema();
+  const rows = await sql`
+    INSERT INTO agent_runs (
+      thread_id, user_id, surface, route, layer, provider, model,
+      tokens_in, tokens_out, estimated_cost_usd, latency_ms, ttft_ms,
+      tools, status, error, question_preview, feedback_id
+    )
+    VALUES (
+      ${input.threadId},
+      ${input.userId},
+      ${input.surface},
+      ${input.route},
+      ${input.layer},
+      ${input.provider ?? null},
+      ${input.model ?? null},
+      ${Math.max(0, Math.round(input.tokensIn ?? 0))},
+      ${Math.max(0, Math.round(input.tokensOut ?? 0))},
+      ${Number(input.estimatedCostUsd ?? 0)},
+      ${Math.max(0, Math.round(input.latencyMs))},
+      ${input.ttftMs != null ? Math.max(0, Math.round(input.ttftMs)) : null},
+      ${JSON.stringify(input.tools ?? [])}::jsonb,
+      ${input.status},
+      ${input.error ? String(input.error).slice(0, 400) : null},
+      ${String(input.questionPreview ?? "").slice(0, 300)},
+      ${input.feedbackId ?? null}
+    )
+    RETURNING id
+  `;
+  return rows[0]?.id != null ? Number(rows[0].id) : null;
+}
+
+/** Vincula um feedback existente (`bot_feedback.id`) a um run do próprio usuário. */
+export async function linkAgentRunFeedback(runId: number, userId: string, feedbackId: number): Promise<boolean> {
+  await ensureAgentSchema();
+  const rows = await sql`
+    UPDATE agent_runs
+    SET feedback_id = ${feedbackId}
+    WHERE id = ${runId} AND user_id = ${userId}
+    RETURNING id
+  `;
+  return rows.length > 0;
+}

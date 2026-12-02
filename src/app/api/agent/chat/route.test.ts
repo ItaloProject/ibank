@@ -5,7 +5,9 @@ const mocks = vi.hoisted(() => ({
   requireBotUser: vi.fn(),
   limitar: vi.fn(),
   consumeDailyQuota: vi.fn(),
+  recordBotFeedback: vi.fn(),
   ensureAgentThread: vi.fn(),
+  recordAgentRun: vi.fn(),
   runAgentGraph: vi.fn(),
   sql: vi.fn(),
 }));
@@ -20,10 +22,12 @@ vi.mock("@/lib/rate-limit", () => ({
 
 vi.mock("@/lib/bot-schema", () => ({
   consumeDailyQuota: mocks.consumeDailyQuota,
+  recordBotFeedback: mocks.recordBotFeedback,
 }));
 
 vi.mock("@/lib/server/agent-schema", () => ({
   ensureAgentThread: mocks.ensureAgentThread,
+  recordAgentRun: mocks.recordAgentRun,
 }));
 
 vi.mock("@/lib/ai/agent-graph", () => ({
@@ -45,7 +49,9 @@ describe("POST /api/agent/chat", () => {
     });
     mocks.limitar.mockResolvedValue({ ok: true, retryAfter: 0 });
     mocks.consumeDailyQuota.mockResolvedValue(true);
+    mocks.recordBotFeedback.mockResolvedValue(77);
     mocks.ensureAgentThread.mockResolvedValue({ ok: true, isNew: true });
+    mocks.recordAgentRun.mockResolvedValue(91);
     mocks.sql.mockResolvedValue([{ name: "Maria Oliveira" }]);
   });
 
@@ -108,5 +114,58 @@ describe("POST /api/agent/chat", () => {
     expect(body).toContain("event: delta");
     expect(body).toContain("event: done");
     expect(body).toContain('"threadId":"th-1234"');
+    expect(body).toContain('"runId":91');
+    expect(mocks.recordAgentRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: "th-1234",
+        userId: "u-1",
+        route: "deterministic",
+        layer: "calculo",
+        status: "ok",
+        feedbackId: null,
+      }),
+    );
+  });
+
+  it("registra sem_resposta em bot_feedback e vincula no agent_run quando offline_fallback", async () => {
+    mocks.runAgentGraph.mockResolvedValueOnce({
+      route: "graph",
+      layer: "offline_fallback",
+      reply: "Modo IA ainda não habilitado.",
+      cards: [],
+      actions: [],
+      toolsUsed: [],
+      tokensIn: 0,
+      tokensOut: 0,
+      provider: null,
+      model: null,
+      estimatedCostUsd: 0,
+      status: "offline",
+      error: null,
+      messages: [],
+    });
+
+    const req = new Request("http://localhost/api/agent/chat", {
+      method: "POST",
+      body: JSON.stringify({ message: "explica imposto sobre ganho de capital", threadId: "th-off", stream: false }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { runId: number; offline: boolean };
+    expect(json.runId).toBe(91);
+    expect(json.offline).toBe(true);
+    expect(mocks.recordBotFeedback).toHaveBeenCalledWith(
+      "u-1",
+      "sem_resposta",
+      expect.stringContaining("explica imposto"),
+      expect.stringContaining("Modo IA"),
+    );
+    expect(mocks.recordAgentRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        feedbackId: 77,
+        status: "offline",
+        layer: "offline_fallback",
+      }),
+    );
   });
 });

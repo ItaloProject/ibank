@@ -3,6 +3,7 @@ import sql from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
 import { consumeDailyQuota, ensureBotSchema, recordBotFeedback } from "@/lib/bot-schema";
 import { FEEDBACK_KINDS, feedbackText, type FeedbackKind } from "@/lib/bot-feedback";
+import { linkAgentRunFeedback } from "@/lib/server/agent-schema";
 import { requireBotUser } from "@/lib/server/bot-auth";
 
 export const dynamic = "force-dynamic";
@@ -11,13 +12,22 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   const auth = await requireBotUser();
   if (auth instanceof NextResponse) return auth;
-  const body = (await request.json().catch(() => null)) as { kind?: unknown; question?: unknown; answer?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as {
+    kind?: unknown;
+    question?: unknown;
+    answer?: unknown;
+    runId?: unknown;
+  } | null;
   const kind = body?.kind as FeedbackKind;
   const question = feedbackText(body?.question);
   if (!FEEDBACK_KINDS.includes(kind) || !question) return NextResponse.json({ error: "Retorno inválido." }, { status: 400 });
   if (!(await consumeDailyQuota(auth.userId, "feedback", 100))) return NextResponse.json({ ok: false }, { status: 429 });
-  await recordBotFeedback(auth.userId, kind, question, feedbackText(body?.answer));
-  return NextResponse.json({ ok: true });
+  const feedbackId = await recordBotFeedback(auth.userId, kind, question, feedbackText(body?.answer));
+  const runId = typeof body?.runId === "number" && Number.isInteger(body.runId) && body.runId > 0 ? body.runId : null;
+  if (feedbackId && runId) {
+    await linkAgentRunFeedback(runId, auth.userId, feedbackId).catch(() => {});
+  }
+  return NextResponse.json({ ok: true, feedbackId });
 }
 
 /** Painel para ensinar o bot: contagem dos últimos 30 dias e as perguntas que falharam. */

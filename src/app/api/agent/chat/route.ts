@@ -4,10 +4,11 @@ import { z } from "zod";
 import { runAgentGraph } from "@/lib/ai/agent-graph";
 import { formatSseEvent, type AgentSurface } from "@/lib/ai/agent-sse";
 import { firstName, redactPii } from "@/lib/ai/pii";
-import { consumeDailyQuota } from "@/lib/bot-schema";
+import { feedbackText } from "@/lib/bot-feedback";
+import { consumeDailyQuota, recordBotFeedback } from "@/lib/bot-schema";
 import sql from "@/lib/db";
 import { limitar } from "@/lib/rate-limit";
-import { ensureAgentThread } from "@/lib/server/agent-schema";
+import { ensureAgentThread, recordAgentRun } from "@/lib/server/agent-schema";
 import { requireBotUser } from "@/lib/server/bot-auth";
 
 export const dynamic = "force-dynamic";
@@ -103,8 +104,54 @@ export async function POST(request: Request) {
     return { allowed: true };
   };
 
+  const persistRun = async (params: {
+    route: string;
+    layer: string;
+    provider?: string | null;
+    model?: string | null;
+    tokensIn?: number;
+    tokensOut?: number;
+    estimatedCostUsd?: number;
+    latencyMs: number;
+    ttftMs?: number | null;
+    tools?: unknown[];
+    status: string;
+    error?: string | null;
+    replyText: string;
+  }): Promise<number | null> => {
+    let feedbackId: number | null = null;
+    if (params.status === "offline" && params.layer === "offline_fallback") {
+      feedbackId = await recordBotFeedback(
+        auth.userId,
+        "sem_resposta",
+        feedbackText(question),
+        feedbackText(params.replyText),
+      ).catch(() => null);
+    }
+    return recordAgentRun({
+      threadId,
+      userId: auth.userId,
+      surface,
+      route: params.route,
+      layer: params.layer,
+      provider: params.provider ?? null,
+      model: params.model ?? null,
+      tokensIn: params.tokensIn ?? 0,
+      tokensOut: params.tokensOut ?? 0,
+      estimatedCostUsd: params.estimatedCostUsd ?? 0,
+      latencyMs: params.latencyMs,
+      ttftMs: params.ttftMs ?? null,
+      tools: params.tools ?? [],
+      status: params.status,
+      error: params.error ?? null,
+      questionPreview: feedbackText(question),
+      feedbackId,
+    }).catch(() => null);
+  };
+
   const wantStream = parsed.data.stream !== false;
   if (!wantStream) {
+    const t0 = Date.now();
     const result = await runAgentGraph(
       { userId: auth.userId, threadId, surface, question },
       {
@@ -113,8 +160,25 @@ export async function POST(request: Request) {
         canRunLlm,
       },
     );
+    const latencyMs = Date.now() - t0;
+    const runId = await persistRun({
+      route: result.route,
+      layer: result.layer,
+      provider: result.provider,
+      model: result.model,
+      tokensIn: result.tokensIn,
+      tokensOut: result.tokensOut,
+      estimatedCostUsd: result.estimatedCostUsd,
+      latencyMs,
+      ttftMs: latencyMs,
+      tools: result.toolsUsed,
+      status: result.status,
+      error: result.error,
+      replyText: result.reply,
+    });
     return NextResponse.json({
       threadId,
+      runId,
       route: result.route,
       layer: result.layer,
       reply: result.reply,
@@ -128,7 +192,12 @@ export async function POST(request: Request) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
+      const t0 = Date.now();
+      let ttftMs: number | null = null;
       const send = (payload: Parameters<typeof formatSseEvent>[0]) => {
+        if (ttftMs === null && payload.event === "delta") {
+          ttftMs = Date.now() - t0;
+        }
         controller.enqueue(encoder.encode(formatSseEvent(payload)));
       };
 
@@ -154,10 +223,27 @@ export async function POST(request: Request) {
         for (const chunk of splitDeltas(result.reply)) {
           send({ event: "delta", data: { text: chunk } });
         }
+        const latencyMs = Date.now() - t0;
+        const runId = await persistRun({
+          route: result.route,
+          layer: result.layer,
+          provider: result.provider,
+          model: result.model,
+          tokensIn: result.tokensIn,
+          tokensOut: result.tokensOut,
+          estimatedCostUsd: result.estimatedCostUsd,
+          latencyMs,
+          ttftMs: ttftMs ?? latencyMs,
+          tools: result.toolsUsed,
+          status: result.status,
+          error: result.error,
+          replyText: result.reply,
+        });
         send({
           event: "done",
           data: {
             threadId,
+            runId,
             route: result.route,
             layer: result.layer,
             status: result.status,
@@ -166,6 +252,15 @@ export async function POST(request: Request) {
         });
       } catch (err) {
         console.error("[POST /api/agent/chat]", err);
+        const msg = err instanceof Error ? err.message : "Erro interno";
+        await persistRun({
+          route: "graph",
+          layer: "error",
+          latencyMs: Date.now() - t0,
+          status: "error",
+          error: msg,
+          replyText: "",
+        });
         send({
           event: "error",
           data: { error: "O assistente está indisponível agora. Tente de novo em instantes." },
