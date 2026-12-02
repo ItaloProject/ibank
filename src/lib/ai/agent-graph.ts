@@ -4,7 +4,8 @@ import { PostgresCheckpointSaver } from "@/lib/ai/checkpointer";
 import { complianceRefusal, marketRateReply } from "@/lib/ai/knowledge";
 import { llmEnabled, llmProvider, stepAgentLlm, type AgentLlmTurnResult, type ChatMessage, type ToolDef } from "@/lib/ai/llm";
 import { firstName, redactNames, redactPii } from "@/lib/ai/pii";
-import { BOT_TOOLS, TOOL_RISK, runBotTool, type ToolRisk } from "@/lib/ai/tools";
+import { createAgentToolRunner } from "@/lib/ai/agent-tools";
+import type { ToolRisk } from "@/lib/ai/tools";
 import { detectIntent, isPortfolioQuery, keywordIntent, type Intent } from "@/lib/bot-intent";
 import { msgToMarkdown } from "@/lib/bot-markdown";
 import { answer, answerMarkdown, type PlanSnapshot } from "@/lib/genie/answer";
@@ -192,16 +193,20 @@ export async function runAgentGraph(
     return cachedRates;
   };
 
-  const toolRunner: AgentToolRunner = deps.toolRunner ?? {
-    definitions: BOT_TOOLS,
-    riskOf: (name) => TOOL_RISK[name] ?? null,
-    execute: async (name, rawInput) => {
-      const rates = await loadRates();
-      const cdi = rates?.cdiAnual ?? FALLBACK_CDI;
-      const out = runBotTool(name, rawInput, cdi);
-      return { output: out, ok: !out.startsWith("Erro:") };
-    },
-  };
+  const toolRunner: AgentToolRunner =
+    deps.toolRunner ??
+    createAgentToolRunner({
+      userId: input.userId,
+      fullName: deps.userFullName,
+      loadUserSnapshot: getSnapshot,
+      fetchMarketRates: async () =>
+        (await loadRates()) ?? {
+          cdiAnual: FALLBACK_CDI,
+          selicAnual: FALLBACK_CDI + 0.1,
+          updatedAt: new Date().toISOString(),
+          source: "fallback",
+        },
+    });
 
   const workflow = new StateGraph(AgentStateAnnotation)
     .addNode("route_intent", async (state) => {
