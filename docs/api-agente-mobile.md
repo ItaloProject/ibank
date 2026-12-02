@@ -86,3 +86,16 @@ Registra voto do usuário (`up` | `down`) e vincula ao `agent_runs.id` retornado
   "runId": 91
 }
 ```
+
+---
+
+## 4. `GET | POST /api/agent/nudges`
+
+Proatividade controlada por política rígida, com flag `MUVO_NUDGES_ENABLED` **desligada por padrão** (`false`) em produção.
+
+- `GET /api/agent/nudges?month=2026-12`
+  - Com flag desligada: retorna `{ enabled: false, nudges: [], policy }` sem avaliar nem gravar nudges.
+  - Com flag ligada: avalia sinais determinísticos (`plan_leftover`, `turbo_ceiling`, `portfolio_alert`), aplica limites (`maxPerWeekGlobal: 2`, cooldown `7d` por categoria, cooldown `14d` após `dismissed`, deduplicação `30d` e respeito a `optOutAll` / `disabledCategories`) e grava/retorna no máximo 1 nudge.
+- `POST /api/agent/nudges`
+  Registra interação (`shown`, `clicked`, `dismissed`) ou preferência (`opt_out_all`, `opt_in_all`, `opt_out_category`, `opt_in_category`). Funciona mesmo quando a flag de disparo está desligada, permitindo que o usuário ajuste seu opt-out antecipadamente.
+
