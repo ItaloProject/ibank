@@ -14,7 +14,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "Comanda inválida" }, 400);
 
-  const [comanda] = await cardapioSql`SELECT pizzaria_slug, mesa, status FROM public.comandas WHERE id = ${id}`;
+  const [comanda] = await cardapioSql`SELECT pizzaria_slug, mesa, cliente_nome, status FROM public.comandas WHERE id = ${id}`;
   if (!comanda) return json({ error: "Comanda não encontrada" }, 404);
   if (comanda.status !== "aberta") return json({ error: "Essa comanda já está fechada" }, 400);
   if (!(await podeEditarPizzaria(usuario, comanda.pizzaria_slug))) return json({ error: "Sem permissão" }, 403);
@@ -34,7 +34,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const itens = totais.itens.map((l) => ({ nome: l.nome, variante: l.variante, qtd: l.qtd, preco: l.preco, detalhes: l.detalhes, obs: l.obs }));
     const [rodada] = await cardapioSql`
       INSERT INTO public.pedidos (pizzaria_slug, modo, cliente, itens, subtotal, taxa, total, pagamento, troco, origem, comanda_id)
-      VALUES (${comanda.pizzaria_slug}, 'mesa', ${cardapioSql.json({ nome: `Mesa ${comanda.mesa}`, mesa: comanda.mesa, telefone: null, endereco: null, referencia: null })},
+      VALUES (${comanda.pizzaria_slug}, 'mesa', ${cardapioSql.json({ nome: comanda.cliente_nome || `Mesa ${comanda.mesa}`, mesa: comanda.mesa, telefone: null, endereco: null, referencia: null })},
               ${cardapioSql.json(itens)}, ${totais.subtotal}, 0, ${totais.total}, 'A pagar', '', 'manual', ${id}::uuid)
       RETURNING id, numero, total`;
     return json({ ok: true, pedido: { id: rodada.id, numero: Number(rodada.numero), total: Number(rodada.total) } }, 201);

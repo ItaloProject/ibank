@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mesaValida, totalComanda } from "@/lib/comanda";
+import { mesaValida, nomeNaMesa, totalComanda } from "@/lib/comanda";
 
 describe("mesaValida", () => {
   it("aceita nome curto e tira espaços das pontas", () => {
@@ -12,6 +12,19 @@ describe("mesaValida", () => {
     expect(mesaValida("x".repeat(21))).toBeNull();
     expect(mesaValida(7)).toBeNull();
     expect(mesaValida(undefined)).toBeNull();
+  });
+});
+
+describe("nomeNaMesa", () => {
+  it("limpa espaços e aceita ficar sem nome", () => {
+    expect(nomeNaMesa("  Maria   Clara ")).toBe("Maria Clara");
+    expect(nomeNaMesa("")).toBe("");
+    expect(nomeNaMesa(undefined)).toBe("");
+  });
+
+  it("recusa nome longo e tipo errado", () => {
+    expect(nomeNaMesa("x".repeat(41))).toBeNull();
+    expect(nomeNaMesa(10)).toBeNull();
   });
 });
 
