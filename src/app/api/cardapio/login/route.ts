@@ -6,6 +6,7 @@ import { json, opcoes } from "@/lib/cardapio-acesso";
 import { bloqueioAtivo, chavesDeLogin, limparFalhas, mensagemBloqueio, registrarFalha } from "@/lib/login-limit";
 import { describeDevice, ensureSessionColumns, isSessionAlive } from "@/lib/session";
 import cardapioSql from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { assinarSessaoConta } from "@/lib/conta-sessao";
 
 export async function OPTIONS(request: Request) {
@@ -18,7 +19,7 @@ const HASH_FALSO = "$2b$10$p9SNafGgWS7jkR/p89IXmOBKv373KorcKXc9kwVx4B55IiFXizQ2O
  * Login do painel do cardápio. Primeiro tenta a conta do Muvo (usuário e senha; token com sid, sessão única).
  * Se não houver conta do Muvo com esse usuário, tenta a conta própria do cardápio (e-mail e senha do dono).
  */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as {
     username?: string;
     password?: string;
@@ -98,3 +99,5 @@ export async function POST(request: Request) {
 }
 
 export const dynamic = "force-dynamic";
+
+export const POST = comBancoCardapio(tratarPOST);

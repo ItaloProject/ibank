@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, usuarioCardapio } from "@/lib/cardapio-acesso";
 
 export async function OPTIONS(request: Request) {
@@ -7,7 +8,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Remove o aparelho do dono (quando ele desativa as notificações) */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
 
@@ -18,3 +19,5 @@ export async function POST(request: Request) {
   await cardapioSql`DELETE FROM public.push_inscricoes WHERE endpoint = ${endpoint} AND user_id = ${usuario.userId}`;
   return json({ ok: true });
 }
+
+export const POST = comBancoCardapio(tratarPOST);

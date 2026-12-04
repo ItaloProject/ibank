@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { acessosDoUsuario, json, opcoes, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 import { papelNaPizzaria } from "@/lib/permissoes-pizzaria";
 
@@ -10,7 +11,7 @@ export async function OPTIONS(request: Request) {
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Equipe da pizzaria: quem é dono e quem é garçom. Qualquer pessoa com acesso vê; só dono e admin mexem. */
-export async function GET(request: Request) {
+async function tratarGET(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const slug = new URL(request.url).searchParams.get("slug") ?? "";
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
 }
 
 /** Adiciona ou muda o papel de alguém na pizzaria. Garçom: dono ou admin. Dono: só admin. */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const corpo = (await request.json().catch(() => null)) as { slug?: string; email?: string; papel?: string } | null;
@@ -51,7 +52,7 @@ export async function POST(request: Request) {
 }
 
 /** Tira alguém da equipe da pizzaria. O admin global da lista não é removido por aqui. */
-export async function DELETE(request: Request) {
+async function tratarDELETE(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const corpo = (await request.json().catch(() => null)) as { slug?: string; email?: string } | null;
@@ -64,3 +65,7 @@ export async function DELETE(request: Request) {
   await cardapioSql`DELETE FROM public.acessos WHERE lower(email) = ${email} AND pizzaria_slug = ${slug} AND papel IN ('garcom', 'dono')`;
   return json({ ok: true });
 }
+
+export const GET = comBancoCardapio(tratarGET);
+export const POST = comBancoCardapio(tratarPOST);
+export const DELETE = comBancoCardapio(tratarDELETE);

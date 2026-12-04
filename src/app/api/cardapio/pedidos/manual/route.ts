@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 import { calcularTotais, ErroPedido, montarPedido, type EscolhaItem } from "@/lib/pedido-manual";
 
@@ -8,7 +9,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Lança um pedido feito por telefone, no balcão ou na mesa. O preço é calculado aqui, com o cardápio salvo. */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
 
@@ -62,3 +63,5 @@ export async function POST(request: Request) {
     throw e;
   }
 }
+
+export const POST = comBancoCardapio(tratarPOST);

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 import { mesValido, montarRelatorioVendas, type LinhaVenda } from "@/lib/relatorio-vendas";
 
@@ -11,7 +12,7 @@ export async function OPTIONS(request: Request) {
  * Vendas do mês (horário de Brasília): todo pedido finalizado, em qualquer forma de pagamento.
  * Finalizado = pedido concluído, ou rodada de mesa cuja comanda foi fechada. Cancelados ficam de fora.
  */
-export async function GET(request: Request) {
+async function tratarGET(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
 
@@ -43,3 +44,5 @@ export async function GET(request: Request) {
     return json({ error: "Não foi possível montar o relatório. Tente de novo." }, 500);
   }
 }
+
+export const GET = comBancoCardapio(tratarGET);

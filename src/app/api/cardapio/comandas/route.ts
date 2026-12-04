@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 import { mesaValida, nomeNaMesa } from "@/lib/comanda";
 
@@ -8,7 +9,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Comandas abertas da pizzaria, com o total de cada uma */
-export async function GET(request: Request) {
+async function tratarGET(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const slug = new URL(request.url).searchParams.get("slug") ?? "";
@@ -30,7 +31,7 @@ export async function GET(request: Request) {
 }
 
 /** Abre a comanda de uma mesa. Só uma aberta por mesa. */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const corpo = (await request.json().catch(() => null)) as { slug?: string; mesa?: unknown; nome?: unknown } | null;
@@ -55,3 +56,6 @@ export async function POST(request: Request) {
     throw e;
   }
 }
+
+export const GET = comBancoCardapio(tratarGET);
+export const POST = comBancoCardapio(tratarPOST);

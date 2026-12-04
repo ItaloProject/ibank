@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { bloqueadoNoNormal, json, opcoes, podeEditarPizzaria, usuarioCardapio } from "@/lib/cardapio-acesso";
 
 const STATUS = ["recebido", "preparo", "pronto", "entrega", "concluido", "cancelado"];
@@ -9,7 +10,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Muda o status do pedido (recebido → preparo → entrega → concluido, ou cancelado), confirma o Pix recebido ou escolhe o entregador */
-export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function tratarPATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const { id } = await params;
@@ -57,3 +58,5 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
   return json({ ok: true });
 }
+
+export const PATCH = comBancoCardapio(tratarPATCH);

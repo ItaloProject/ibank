@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 import { calcularTotais, ErroPedido, type EscolhaItem } from "@/lib/pedido-manual";
 
@@ -8,7 +9,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Lança uma rodada de itens na comanda: vira um pedido de mesa, que segue para a cozinha */
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function tratarPOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const { id } = await params;
@@ -43,3 +44,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     throw e;
   }
 }
+
+export const POST = comBancoCardapio(tratarPOST);

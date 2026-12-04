@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 import { nomeNaMesa, totalComanda } from "@/lib/comanda";
 
@@ -8,7 +9,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Detalhe da comanda: cada rodada com seus itens, e o total */
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function tratarGET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const { id } = await params;
@@ -27,7 +28,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 }
 
 /** Coloca ou troca o nome de quem está na mesa; as rodadas já lançadas passam a mostrar o mesmo nome */
-export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function tratarPATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const { id } = await params;
@@ -49,3 +50,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   await cardapioSql`UPDATE public.pedidos SET cliente = jsonb_set(cliente, '{nome}', to_jsonb(${exibido}::text)) WHERE comanda_id = ${id}::uuid`;
   return json({ ok: true, cliente_nome: nome || null });
 }
+
+export const GET = comBancoCardapio(tratarGET);
+export const PATCH = comBancoCardapio(tratarPATCH);

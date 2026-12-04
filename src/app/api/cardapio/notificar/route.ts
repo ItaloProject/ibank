@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import cardapioSql from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, ehPlanoNormal } from "@/lib/cardapio-acesso";
 import { configurarPush, webpush } from "@/lib/push";
 import { normalizePhone, sendTemplate, templateParam, whatsappConfig } from "@/lib/whatsapp";
@@ -22,7 +23,7 @@ function segredoValido(recebido: string | null): boolean {
  * Chamado pelo banco a cada pedido novo (gatilho pedidos_avisar).
  * Manda push para os aparelhos da pizzaria e, se configurado, o alerta por WhatsApp.
  */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   if (!segredoValido(request.headers.get("x-segredo"))) return json({ error: "Não autorizado" }, 401);
 
   const pedido = (await request.json().catch(() => null)) as {
@@ -99,3 +100,5 @@ export async function POST(request: Request) {
 
   return json({ ok: true, push: enviados, telegram, whatsapp });
 }
+
+export const POST = comBancoCardapio(tratarPOST);

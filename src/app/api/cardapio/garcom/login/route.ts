@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { bloqueadoNoNormal, json, opcoes } from "@/lib/cardapio-acesso";
 import { assinarSessaoGarcom } from "@/lib/garcom-sessao";
 import { loginGarcomValido } from "@/lib/garcom-regras";
@@ -9,7 +10,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Login do garçom: código da pizzaria, login e senha criados pelo dono. Não usa a conta do Muvo. */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   const corpo = (await request.json().catch(() => null)) as { slug?: string; login?: unknown; senha?: unknown } | null;
   const slug = (corpo?.slug ?? "").trim().toLowerCase();
   if (!slugValido(slug)) return json({ error: "Código da pizzaria inválido" }, 400);
@@ -28,3 +29,5 @@ export async function POST(request: Request) {
   const token = await assinarSessaoGarcom({ garcomId: garcom.id as string, slug, nome: garcom.nome as string });
   return json({ token, nome: garcom.nome, slug, papel: "garcom" });
 }
+
+export const POST = comBancoCardapio(tratarPOST);

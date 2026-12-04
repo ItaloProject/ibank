@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 import { totalComanda } from "@/lib/comanda";
 
@@ -8,7 +9,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Fecha a comanda: grava a forma de pagamento em todas as rodadas e trava a mesa */
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function tratarPOST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const { id } = await params;
@@ -41,3 +42,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   await cardapioSql`UPDATE public.pedidos SET pagamento = ${pagamento}, troco = ${troco} WHERE comanda_id = ${id} AND status <> 'cancelado'`;
   return json({ ok: true, total });
 }
+
+export const POST = comBancoCardapio(tratarPOST);

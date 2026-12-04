@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 
 export async function OPTIONS(request: Request) {
@@ -7,7 +8,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Lista os chats do Telegram que recebem os alertas da pizzaria */
-export async function GET(request: Request) {
+async function tratarGET(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const slug = new URL(request.url).searchParams.get("slug") ?? "";
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
 }
 
 /** Remove um chat da lista de alertas */
-export async function DELETE(request: Request) {
+async function tratarDELETE(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const corpo = (await request.json().catch(() => null)) as { slug?: string; id?: string } | null;
@@ -35,3 +36,6 @@ export async function DELETE(request: Request) {
   await cardapioSql`DELETE FROM public.telegram_destinos WHERE id = ${id} AND pizzaria_slug = ${slug}`;
   return json({ ok: true });
 }
+
+export const GET = comBancoCardapio(tratarGET);
+export const DELETE = comBancoCardapio(tratarDELETE);

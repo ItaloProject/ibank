@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 import { telegramBotUsername } from "@/lib/telegram";
 
@@ -9,7 +10,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Gera um código de uso único (vale 15 minutos) e o link para o dono abrir o bot */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
 
@@ -29,3 +30,5 @@ export async function POST(request: Request) {
 
   return json({ link: `https://t.me/${bot}?start=${codigo}` });
 }
+
+export const POST = comBancoCardapio(tratarPOST);

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio } from "@/lib/cardapio-acesso";
 
 export async function OPTIONS(request: Request) {
@@ -7,7 +8,7 @@ export async function OPTIONS(request: Request) {
 }
 
 
-export async function GET(request: Request, { params }: { params: Promise<{ slug: string }> }) {
+async function tratarGET(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const { slug } = await params;
@@ -19,7 +20,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   return json({ pizzaria: linha.pizzaria, cardapio: linha.cardapio, plano: linha.plano });
 }
 
-export async function PUT(request: Request, { params }: { params: Promise<{ slug: string }> }) {
+async function tratarPUT(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const { slug } = await params;
@@ -35,3 +36,6 @@ export async function PUT(request: Request, { params }: { params: Promise<{ slug
   if (linhas.length === 0) return json({ error: "Pizzaria não encontrada" }, 404);
   return json({ ok: true });
 }
+
+export const GET = comBancoCardapio(tratarGET);
+export const PUT = comBancoCardapio(tratarPUT);

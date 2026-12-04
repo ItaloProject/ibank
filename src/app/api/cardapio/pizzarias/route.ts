@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, pizzariasLiberadas, usuarioCardapio } from "@/lib/cardapio-acesso";
 
 export async function OPTIONS(request: Request) {
@@ -7,7 +8,7 @@ export async function OPTIONS(request: Request) {
 }
 
 // Lista as pizzarias que o usuário pode editar, pela lista Acessos do painel-admin (administrador vê todas)
-export async function GET(request: Request) {
+async function tratarGET(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
 
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
 }
 
 // Cria uma pizzaria copiando a estrutura de outra (só administrador)
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   // Só o administrador global (lista Acessos do painel-admin) cria pizzaria
@@ -41,3 +42,6 @@ export async function POST(request: Request) {
   await cardapioSql`INSERT INTO public.pizzarias (slug, pizzaria, cardapio) VALUES (${slug}, ${cardapioSql.json(base.pizzaria)}, ${cardapioSql.json(base.cardapio)})`;
   return json({ slug }, 201);
 }
+
+export const GET = comBancoCardapio(tratarGET);
+export const POST = comBancoCardapio(tratarPOST);

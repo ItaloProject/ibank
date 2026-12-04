@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { acessosDoUsuario, json, opcoes, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 import { papelNaPizzaria } from "@/lib/permissoes-pizzaria";
 import { loginGarcomValido, nomeGarcomValido, senhaGarcomValida } from "@/lib/garcom-regras";
@@ -16,7 +17,7 @@ async function podeGerenciar(usuario: Awaited<ReturnType<typeof usuarioCardapio>
   return voce === "admin" || voce === "dono";
 }
 
-export async function GET(request: Request) {
+async function tratarGET(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const slug = new URL(request.url).searchParams.get("slug") ?? "";
@@ -30,7 +31,7 @@ export async function GET(request: Request) {
 }
 
 /** Cria um garçom com login e senha próprios */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const corpo = (await request.json().catch(() => null)) as { slug?: string; nome?: unknown; login?: unknown; senha?: unknown } | null;
@@ -59,7 +60,7 @@ export async function POST(request: Request) {
 }
 
 /** Ativa ou desativa um garçom, e troca a senha se for informada */
-export async function PATCH(request: Request) {
+async function tratarPATCH(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const corpo = (await request.json().catch(() => null)) as { slug?: string; id?: string; ativo?: unknown; senha?: unknown } | null;
@@ -79,3 +80,7 @@ export async function PATCH(request: Request) {
   }
   return json({ ok: true });
 }
+
+export const GET = comBancoCardapio(tratarGET);
+export const POST = comBancoCardapio(tratarPOST);
+export const PATCH = comBancoCardapio(tratarPATCH);

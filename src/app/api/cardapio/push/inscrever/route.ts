@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 
 export async function OPTIONS(request: Request) {
@@ -7,7 +8,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Guarda o aparelho do dono para receber as notificações de pedido novo */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
 
@@ -33,3 +34,5 @@ export async function POST(request: Request) {
       p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth`;
   return json({ ok: true });
 }
+
+export const POST = comBancoCardapio(tratarPOST);

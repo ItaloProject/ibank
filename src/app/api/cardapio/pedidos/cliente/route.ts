@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { ErroPedido, montarPedido, type EscolhaItem } from "@/lib/pedido-manual";
 import { estaAberto, type Excecao, type Horario } from "@/lib/horario-loja";
 import { validarAgendamento } from "@/lib/agendamento";
@@ -26,7 +27,7 @@ export async function OPTIONS() {
  * Grava o pedido feito pelo cliente. O preço é calculado aqui, a partir do cardápio salvo;
  * o que o navegador envia são só as escolhas (item, tamanho, borda, adicionais).
  */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   // Cada tentativa conta, inclusive as recusadas, para que spam não fique de graça
   const origem = hashIp(extrairIp(request.headers));
   const [{ envios }] = await cardapioSql`
@@ -106,3 +107,5 @@ export async function POST(request: Request) {
     throw e;
   }
 }
+
+export const POST = comBancoCardapio(tratarPOST);

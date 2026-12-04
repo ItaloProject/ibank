@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import cardapioSql from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json } from "@/lib/cardapio-acesso";
 import { enviarTelegram, telegramSegredo } from "@/lib/telegram";
 
@@ -12,7 +13,7 @@ function segredoValido(recebido: string | null): boolean {
 }
 
 /** Recebe as mensagens do bot. "/start <código>" vincula o chat do dono à pizzaria. */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   if (!segredoValido(request.headers.get("x-telegram-bot-api-secret-token"))) {
     return json({ error: "Não autorizado" }, 401);
   }
@@ -47,3 +48,5 @@ export async function POST(request: Request) {
   await enviarTelegram(chatId, "Pronto! Você vai receber um aviso aqui a cada pedido novo.");
   return json({ ok: true });
 }
+
+export const POST = comBancoCardapio(tratarPOST);

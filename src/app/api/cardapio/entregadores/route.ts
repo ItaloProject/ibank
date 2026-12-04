@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import cardapioSql, { slugValido } from "@/lib/cardapio-db";
+import { comBancoCardapio } from "@/lib/cardapio-handler";
 import { json, opcoes, podeEditarPizzaria, usuarioCardapio, bloqueadoNoNormal } from "@/lib/cardapio-acesso";
 
 const VEICULOS = ["moto", "bike", "carro"];
@@ -10,7 +11,7 @@ export async function OPTIONS(request: Request) {
 }
 
 /** Lista os entregadores da pizzaria, inclusive os desativados */
-export async function GET(request: Request) {
+async function tratarGET(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const slug = new URL(request.url).searchParams.get("slug") ?? "";
@@ -37,7 +38,7 @@ function lerCampos(corpo: { nome?: unknown; telefone?: unknown; veiculo?: unknow
 }
 
 /** Cadastra um entregador na pizzaria */
-export async function POST(request: Request) {
+async function tratarPOST(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const corpo = (await request.json().catch(() => null)) as { slug?: string; nome?: unknown; telefone?: unknown; veiculo?: unknown } | null;
@@ -58,7 +59,7 @@ export async function POST(request: Request) {
 }
 
 /** Edita um entregador ou ativa/desativa. Entregador desativado não aparece para novos pedidos. */
-export async function PATCH(request: Request) {
+async function tratarPATCH(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const corpo = (await request.json().catch(() => null)) as { slug?: string; id?: string; ativo?: unknown; nome?: unknown; telefone?: unknown; veiculo?: unknown } | null;
@@ -88,7 +89,7 @@ export async function PATCH(request: Request) {
 }
 
 /** Exclui o cadastro de vez. Os pedidos antigos continuam, só ficam sem o nome do entregador. */
-export async function DELETE(request: Request) {
+async function tratarDELETE(request: Request) {
   const usuario = await usuarioCardapio(request);
   if (usuario instanceof NextResponse) return usuario;
   const corpo = (await request.json().catch(() => null)) as { slug?: string; id?: string } | null;
@@ -103,3 +104,8 @@ export async function DELETE(request: Request) {
   if (apagados.length === 0) return json({ error: "Entregador não encontrado" }, 404);
   return json({ ok: true });
 }
+
+export const GET = comBancoCardapio(tratarGET);
+export const POST = comBancoCardapio(tratarPOST);
+export const PATCH = comBancoCardapio(tratarPATCH);
+export const DELETE = comBancoCardapio(tratarDELETE);
