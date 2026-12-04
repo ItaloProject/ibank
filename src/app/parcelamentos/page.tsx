@@ -514,7 +514,7 @@ function ParcelamentosContent({ userId }: { userId: string }) {
               <Label htmlFor="plan-field-paid_installments" className="flex items-center gap-1.5">
                 Já pagas
                 <HelpTip label="parcelas já pagas">
-                  Quantas parcelas você já quitou. Serve para calcular quanto ainda falta. Depois use "Marcar como pago" no card a cada nova parcela paga.
+                  Quantas parcelas você já quitou. Serve para calcular quanto ainda falta. Depois use &quot;Marcar como pago&quot; no card a cada nova parcela paga.
                 </HelpTip>
               </Label>
               <Input
