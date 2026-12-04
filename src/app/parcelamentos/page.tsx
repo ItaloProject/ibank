@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Plus, Trash2, Layers, CheckCircle2, Pencil, Loader2, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, MOBILE_SHEET } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -449,14 +449,14 @@ function ParcelamentosContent({ userId }: { userId: string }) {
     <PageShell>
       {/* ── MOBILE / PWA: mesmo layout do app Android ──────────────────────── */}
       <div className="md:hidden">
-        <PageHeader title="Parcelamentos" bordered={false} />
+        <PageHeader title={<span className="text-[26px] leading-tight">Parcelamentos</span>} bordered={false} />
 
         <PageBody className="pt-1">
           {plans.length > 0 && (
             <div className="rounded-xl border bg-card px-4 py-4">
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">Em aberto</p>
-              <p className="mt-1.5 font-display text-3xl font-black tabular-nums leading-none">{fmt(totalEmAberto)}</p>
-              <p className="mt-2 text-xs text-muted-foreground">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">Em aberto</p>
+              <p className="mt-2.5 font-display text-[28px] font-black tabular-nums leading-none">{fmt(totalEmAberto)}</p>
+              <p className="mt-2.5 text-[13px] text-muted-foreground">
                 {active.length === 0
                   ? "Todos quitados"
                   : `${active.length} ${active.length === 1 ? "ativo" : "ativos"} · ${plans.length} no total`}
@@ -466,12 +466,12 @@ function ParcelamentosContent({ userId }: { userId: string }) {
 
           {plans.length > 0 && (
             <div className="space-y-2">
-              <Button type="button" className="min-h-11 w-full" onClick={openNew}>
+              <Button type="button" className="min-h-12 w-full rounded-xl text-base" onClick={openNew}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 Novo parcelamento
               </Button>
               {dueThisMonth.length > 0 && (
-                <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => void handlePayMonth()}>
+                <Button type="button" variant="outline" className="min-h-12 w-full rounded-xl text-base" onClick={() => void handlePayMonth()}>
                   Marcar do mês ({dueThisMonth.length})
                 </Button>
               )}
@@ -530,7 +530,7 @@ function ParcelamentosContent({ userId }: { userId: string }) {
 
       {/* ── Dialog: criar / editar ── */}
       <Dialog open={isFormOpen} onOpenChange={(v) => { if (!v) closeForm(); }}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className={cn("max-w-sm", MOBILE_SHEET)}>
           <DialogHeader>
             <DialogTitle>{editingPlan ? "Editar parcelamento" : "Novo parcelamento"}</DialogTitle>
           </DialogHeader>
@@ -652,7 +652,7 @@ function ParcelamentosContent({ userId }: { userId: string }) {
 
       {/* ── Dialog: confirmar exclusão ── */}
       <Dialog open={deleteConfirm !== null} onOpenChange={(open) => { if (!open) setDeleteConfirm(null); }}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className={cn("max-w-sm", MOBILE_SHEET)}>
           <DialogHeader>
             <DialogTitle>Confirmar exclusão</DialogTitle>
           </DialogHeader>
@@ -732,7 +732,7 @@ function LinkPlanDialog({
 }) {
   return (
     <Dialog open={plan !== null} onOpenChange={(v) => { if (!v) onClose(); }}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className={cn("max-w-sm", MOBILE_SHEET)}>
         {plan && <LinkPlanForm key={plan.id} plan={plan} groups={groups} onClose={onClose} onSave={onSave} />}
       </DialogContent>
     </Dialog>
@@ -861,7 +861,7 @@ function PlanCard({
         </div>
 
         {ultimaPaga && (
-          <div className="flex items-center gap-2 rounded-[10px] bg-emerald-500/10 px-3 py-2.5 text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+          <div className="flex items-center gap-2.5 rounded-[10px] bg-emerald-500/10 px-3.5 py-3 text-base font-semibold text-emerald-600 dark:text-emerald-400">
             <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate">{ultimaPaga} pago</span>
           </div>
@@ -871,7 +871,7 @@ function PlanCard({
           <button
             type="button"
             onClick={() => onPay(plan, +1)}
-            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-foreground px-3.5 text-sm font-bold text-background transition-opacity hover:opacity-90 active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card touch-manipulation"
+            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-foreground px-3.5 text-[15px] font-semibold text-background transition-opacity hover:opacity-90 active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card touch-manipulation"
           >
             <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="min-w-0 truncate">Marcar {proxima} como pago</span>
@@ -880,7 +880,7 @@ function PlanCard({
 
         {visiveis.length > 0 && (
           <section className="space-y-1.5" aria-label="Registro de pagamentos">
-            <h4 className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">Registro de pagamentos</h4>
+            <h4 className="text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">Registro de pagamentos</h4>
             <ul className="space-y-1.5">
               {visiveis.map((mes) => (
                 <li key={mes} className="flex items-center gap-2 text-sm">
@@ -894,7 +894,7 @@ function PlanCard({
                 type="button"
                 onClick={() => setHistoryOpen((v) => !v)}
                 aria-expanded={historyOpen}
-                className="-ml-1 min-h-9 rounded-md px-1 text-[11px] font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="-ml-1 min-h-9 rounded-md px-1 text-[13px] font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {historyOpen ? "Ocultar histórico" : verMaisLabel(ocultos)}
               </button>

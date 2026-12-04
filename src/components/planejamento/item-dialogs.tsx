@@ -9,6 +9,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  MOBILE_SHEET,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -30,7 +31,7 @@ interface EditActualDialogProps {
 export function EditActualDialog({ item, onClose, onSave }: EditActualDialogProps) {
   return (
     <Dialog open={!!item} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className={cn("max-w-sm", MOBILE_SHEET)}>
         {item && <EditActualForm key={item.id} item={item} onClose={onClose} onSave={onSave} />}
       </DialogContent>
     </Dialog>
@@ -54,21 +55,33 @@ function EditActualForm({ item, onClose, onSave }: { item: ExpenseItem; onClose:
       className="space-y-4"
     >
       <DialogHeader>
-        <DialogTitle>Gasto real</DialogTitle>
-        <DialogDescription className="break-words">
-          {item.name}
-          {item.planned > 0 && ` · planejado ${fmt(item.planned)}`}
+        <DialogTitle className="break-words">{item.name}</DialogTitle>
+        <DialogDescription>
+          Atualize o gasto real do mês{item.planned > 0 && ` · planejado ${fmt(item.planned)}`}
         </DialogDescription>
       </DialogHeader>
-      <div className="space-y-1.5">
-        <Label htmlFor="edit-actual-input">Quanto você gastou (R$)</Label>
-        <MoneyInput id="edit-actual-input" autoFocus value={actual} onValueChange={setActual} />
+      <div className="space-y-2">
+        <Label htmlFor="edit-actual-input" className="text-[13px] font-semibold tracking-[0.08em] text-muted-foreground">
+          Gasto real
+        </Label>
+        <div className="relative">
+          <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-base text-muted-foreground" aria-hidden="true">
+            R$
+          </span>
+          <MoneyInput
+            id="edit-actual-input"
+            autoFocus
+            value={actual}
+            onValueChange={setActual}
+            className="h-14 rounded-xl pl-12 text-xl font-bold"
+          />
+        </div>
       </div>
-      <div className="flex gap-2">
-        <Button type="button" variant="outline" className="flex-1" onClick={onClose}>
+      <div className="flex gap-3 pt-1">
+        <Button type="button" variant="outline" className="h-12 flex-1 rounded-xl text-base" onClick={onClose}>
           Cancelar
         </Button>
-        <Button type="submit" className="flex-1">
+        <Button type="submit" className="h-12 flex-1 rounded-xl text-base">
           Salvar
         </Button>
       </div>
@@ -83,35 +96,34 @@ interface ItemActionsDialogProps {
   onDelete: (item: ExpenseItem) => void;
 }
 
-const ACTION =
-  "flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation";
-
 /** Ações de um item: editar e excluir (ou ir ao Parcelamento de origem). O gasto real se edita tocando no valor. */
 export function ItemActionsDialog({ item, onClose, onEdit, onDelete }: ItemActionsDialogProps) {
   return (
     <Dialog open={!!item} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className={cn("max-w-sm", MOBILE_SHEET)}>
         {item && (
-          <div className="space-y-2">
+          <div>
             <DialogHeader>
               <DialogTitle className="break-words">{item.name}</DialogTitle>
               <DialogDescription>Ações do item</DialogDescription>
             </DialogHeader>
-            <div className="space-y-1 pt-1">
-              <button type="button" className={ACTION} onClick={() => { onEdit(item); }}>
-                <Pencil className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
+            <div className="space-y-2.5 pt-3">
+              <Button type="button" variant="outline" className="h-12 w-full rounded-xl text-base" onClick={() => onEdit(item)}>
+                <Pencil className="h-4 w-4" aria-hidden="true" />
                 Editar item
-              </button>
+              </Button>
               {item.installment_id ? (
-                <Link href="/parcelamentos" className={ACTION} onClick={onClose}>
-                  <Layers className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-                  Gerenciar em Parcelamentos
-                </Link>
+                <Button asChild variant="outline" className="h-12 w-full rounded-xl text-base">
+                  <Link href="/parcelamentos" onClick={onClose}>
+                    <Layers className="h-4 w-4" aria-hidden="true" />
+                    Gerenciar em Parcelamentos
+                  </Link>
+                </Button>
               ) : (
-                <button type="button" className={cn(ACTION, "text-destructive hover:bg-destructive/10")} onClick={() => { onDelete(item); }}>
-                  <Trash2 className="h-5 w-5" aria-hidden="true" />
+                <Button type="button" variant="destructive" className="h-12 w-full rounded-xl text-base" onClick={() => onDelete(item)}>
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
                   Excluir item
-                </button>
+                </Button>
               )}
             </div>
           </div>

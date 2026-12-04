@@ -85,15 +85,15 @@ export function GroupSection({
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2">
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: group.color }} aria-hidden="true" />
-              <span className={cn("truncate text-[13px] font-black uppercase tracking-[0.18em]", done && "text-muted-foreground")}>
+              <span className={cn("truncate text-[13px] font-black uppercase tracking-[0.14em]", done && "text-muted-foreground")}>
                 {group.name}
               </span>
             </span>
-            <span className="mt-1 block truncate text-[13px] tabular-nums text-muted-foreground">
+            <span className="mt-1 block truncate text-xs tabular-nums text-muted-foreground">
               {planned > 0 ? `planejado ${fmt(planned)} · ` : ""}{items.length} {items.length === 1 ? "item" : "itens"}
             </span>
           </span>
-          <span className="shrink-0 pl-2 pr-1 text-right">
+          <span className="shrink-0 pl-1.5 pr-1 text-right">
             <span className="block whitespace-nowrap text-base font-black tabular-nums">{fmt(actual)}</span>
             <span className={cn("block text-[13px]", done ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
               {done ? "concluído" : "gasto"}
@@ -104,7 +104,7 @@ export function GroupSection({
           type="button"
           onClick={onAddItem}
           aria-label={`Adicionar item em ${group.name}`}
-          className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-[10px] border px-3 text-[13px] font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+          className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-[10px] border px-2.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           Item
@@ -291,13 +291,15 @@ export function GroupSection({
                       onClick={() => onTogglePaid(item)}
                       aria-pressed={!!item.paid}
                       aria-label={item.paid ? `${item.name} está pago. Desmarcar` : `Marcar ${item.name} como pago`}
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
                     >
-                      {item.paid ? (
-                        <CircleCheck className="h-[18px] w-[18px] text-emerald-500" aria-hidden="true" />
-                      ) : (
-                        <Circle className="h-[18px] w-[18px] text-muted-foreground/50" aria-hidden="true" />
-                      )}
+                      <span
+                        className={cn(
+                          "h-[18px] w-[18px] rounded-full border-2 transition-colors",
+                          item.paid ? "border-emerald-400 bg-emerald-400/25" : "border-muted-foreground",
+                        )}
+                        aria-hidden="true"
+                      />
                     </button>
                     <button
                       type="button"
@@ -309,8 +311,8 @@ export function GroupSection({
                         className={cn("h-1.5 w-1.5 shrink-0 rounded-full", item.type === "fixo" ? "bg-blue-500" : "bg-orange-400", item.paid && "opacity-40")}
                         title={item.type === "fixo" ? "Fixo" : "Variável"}
                       />
-                      <span className={cn("min-w-0 flex-1 truncate text-sm font-medium", item.paid && "text-muted-foreground")}>{item.name}</span>
-                      <span className="shrink-0 pl-1 text-sm font-bold tabular-nums">{fmt(item.actual)}</span>
+                      <span className={cn("min-w-0 flex-1 truncate text-[15px] font-medium", item.paid && "text-muted-foreground")}>{item.name}</span>
+                      <span className="shrink-0 pl-1 text-[15px] font-bold tabular-nums">{fmt(item.actual)}</span>
                     </button>
                     <button
                       type="button"

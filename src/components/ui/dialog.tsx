@@ -49,6 +49,13 @@ const DialogContent = React.forwardRef<
 ));
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
+/**
+ * Classes para o DialogContent virar folha de baixo no celular (como no app Android) e voltar a ser
+ * o diálogo centralizado a partir de `md`.
+ */
+const MOBILE_SHEET =
+  "max-md:inset-x-0 max-md:bottom-0 max-md:top-auto max-md:left-0 max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-[20px] max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0 max-md:bg-card max-md:px-6 max-md:pt-6 max-md:pb-[max(1.5rem,var(--safe-bottom))] max-md:data-[state=open]:animate-none max-md:data-[state=closed]:animate-none max-md:[&_h2]:pr-8 max-md:[&_h2]:text-left max-md:[&_h2]:text-xl max-md:[&_h2]:font-bold max-md:[&_h2+p]:text-left max-md:[&>button:last-child]:right-6 max-md:[&>button:last-child]:top-7 max-md:[&>button:last-child>svg]:h-5 max-md:[&>button:last-child>svg]:w-5";
+
 const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div className={cn("flex flex-col space-y-1.5 text-center sm:text-left", className)} {...props} />
 );
@@ -97,4 +104,5 @@ export {
   DialogFooter,
   DialogTitle,
   DialogDescription,
+  MOBILE_SHEET,
 };

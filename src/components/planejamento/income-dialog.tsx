@@ -9,7 +9,9 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  MOBILE_SHEET,
 } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -170,7 +172,7 @@ export function IncomeDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto">
+      <DialogContent className={cn("max-w-md max-h-[90dvh] overflow-y-auto", MOBILE_SHEET)}>
         <DialogHeader>
           <DialogTitle>Renda de {monthLabel}</DialogTitle>
           <DialogDescription>

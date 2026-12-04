@@ -14,6 +14,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  MOBILE_SHEET,
 } from "@/components/ui/dialog";
 import {
   Select,
@@ -998,7 +999,7 @@ function PlanejamentoContent({ userId }: { userId: string }) {
 
       {/* ── Dialog: Copiar mês anterior ─────────────────────────────────────── */}
       <Dialog open={copyOpen} onOpenChange={setCopyOpen}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className={cn("max-w-sm", MOBILE_SHEET)}>
           <DialogHeader><DialogTitle>Copiar do mês anterior</DialogTitle></DialogHeader>
           <p className="text-sm text-muted-foreground">
             Copia todos os itens de <strong className="capitalize">{prevMonthLabel}</strong> para{" "}
@@ -1013,7 +1014,7 @@ function PlanejamentoContent({ userId }: { userId: string }) {
 
       {/* ── Dialog: Grupo ───────────────────────────────────────────────────── */}
       <Dialog open={groupOpen} onOpenChange={setGroupOpen}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className={cn("max-w-sm", MOBILE_SHEET)}>
           <DialogHeader><DialogTitle>{editingGroup ? "Editar grupo" : "Novo grupo"}</DialogTitle></DialogHeader>
           <div className="space-y-4">
             <div className="space-y-1.5">
@@ -1046,7 +1047,7 @@ function PlanejamentoContent({ userId }: { userId: string }) {
 
       {/* ── Dialog: Item ────────────────────────────────────────────────────── */}
       <Dialog open={itemOpen} onOpenChange={setItemOpen}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className={cn("max-w-sm", MOBILE_SHEET)}>
           <DialogHeader><DialogTitle>{editingItem ? "Editar item" : "Novo item"}</DialogTitle></DialogHeader>
           <div className="space-y-4">
             <div className="space-y-1.5">
@@ -1134,7 +1135,7 @@ function PlanejamentoContent({ userId }: { userId: string }) {
 
       {/* ── Dialog: Confirmar exclusão ──────────────────────────────────────── */}
       <Dialog open={!!confirmDialog} onOpenChange={(open) => !open && setConfirmDialog(null)}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className={cn("max-w-sm", MOBILE_SHEET)}>
           <DialogHeader>
             <DialogTitle>{confirmDialog?.type === "group" ? "Excluir grupo" : "Excluir item"}</DialogTitle>
           </DialogHeader>
