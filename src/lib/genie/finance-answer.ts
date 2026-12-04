@@ -171,7 +171,7 @@ export function financeAnswer(cmd: FinanceCommand, cdi: number, plan: PlanNumber
         value: money(target),
         raw: target,
         lines,
-        note: `Regra dos 4%: ${FREEDOM_MULTIPLE} vezes o custo mensal. Projeção em valores de hoje, com rendimento de 4% ao ano acima da inflação.${cmd.monthly === null && plan ? " Usei o planejado do mês como custo de vida." : ""}`,
+        note: `Regra dos 4%: ${FREEDOM_MULTIPLE} vezes o custo mensal. Projeção em valores de hoje, com rendimento de 4% ao ano acima da inflação.${cmd.monthly === null && plan ? " Usei o planejado do mês como custo de vida." : ""}${cmd.assumed ? ` Assumi **${money(monthly)} por mês** de custo de vida. Se esse valor for o que você já tem investido, diga "tenho ${money(monthly)} investidos" ou o custo mensal que você quer cobrir.` : ""}`,
         chips: ["o que é renda passiva?", "o que é juros compostos?"],
       };
     }

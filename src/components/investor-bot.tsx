@@ -566,7 +566,7 @@ export function InvestorBot({
     return {
       id: uid(),
       role: "bot",
-      blocks: [{ kind: "md", text: hit.text }],
+      blocks: [{ kind: "md", text: hit.text }, ...(hit.actions?.length ? [{ kind: "actions" as const, items: hit.actions }] : [])],
       ai: hit.text,
       q: question,
       followups: hit.followups ?? ["visao", "rebal"],

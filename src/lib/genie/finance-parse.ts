@@ -10,7 +10,7 @@ export type FinanceCommand =
   | { kind: "equivalent"; product: Product; pct: number; months: number | null }
   /** Percentuais ao ano, como 12 e 4,5. */
   | { kind: "realReturn"; nominal: number; inflation: number | null }
-  | { kind: "freedom"; monthly: number | null }
+  | { kind: "freedom"; monthly: number | null; assumed?: boolean }
   | { kind: "budgetRule" }
   | { kind: "debt"; type: "rotativo" | "cheque"; amount: number | null; rateMonth: number | null }
   | { kind: "payOrInvest"; rateMonth: number | null }
@@ -72,7 +72,9 @@ export function parseFinance(t: string): FinanceCommand | null {
 
   if (/\b(?:independencia financeira|liberdade financeira|viver de renda|viver (?:dos|de) (?:meus )?(?:investimentos|juros|rendimentos)|(?:me |para )aposentar|parar de trabalhar)\b/.test(t)) {
     const m = t.match(new RegExp(String.raw`(${N})\s*(?:reais\s*)?(?:por mes|ao mes|mensais|todo mes|de renda)`));
-    return { kind: "freedom", monthly: m ? parseNumber(m[1]) : null };
+    if (m) return { kind: "freedom", monthly: parseNumber(m[1]) };
+    const solto = t.match(new RegExp(String.raw`\b(?:com|de|ganhando|preciso de|precisar de|gastar|gasto)\s+(${N})${LONE}(?!\s*(?:%|anos?|meses|mes))`));
+    return solto ? { kind: "freedom", monthly: parseNumber(solto[1]), assumed: true } : { kind: "freedom", monthly: null };
   }
 
   if (/\b(?:sac|price)\b/.test(t) && /\d/.test(t)) {

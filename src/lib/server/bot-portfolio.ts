@@ -113,3 +113,6 @@ export function localPortfolioHit(text: string, ctx: BotPortfolioContext): Local
     hasEmergenciaCaixinha: Boolean(ctx.hasEmergenciaCaixinha),
   });
 }
+
+/** Pergunta que pode falar da carteira da pessoa: só nesses casos o servidor carrega o snapshot. */
+export const SOBRE_CARTEIRA = /\b(minha|meu|minhas|meus|tenho|quanto|carteira|renda|reserva|turbo|caixinha|saldo|bolsa|fiis?|acoes|patrimonio|aviso|alerta|meta|rebalanc|aporte|onde|visao|resumo|score|proventos?|dividend\w*|prejuizo|resultado|vender|fazer|proxima|comeco|ajuda|fixa|prefixad|parad[oa]s?|sobrou|sobrando|atualiz\w*|adicion\w*|deposit\w*|resgat\w*)\b|\b[a-z]{4}\d{1,2}\b/;

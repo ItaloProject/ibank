@@ -15,6 +15,8 @@ import { chatTopic, investorChatText, looksLikeWebQuestion } from "@/lib/genie/c
 import { followUp, type GenieMemory } from "@/lib/genie/context";
 import { parseGenie, type GenieCommand } from "@/lib/genie/parse";
 import { normalize } from "@/lib/genie/calc";
+import { localBotReply } from "@/lib/server/bot-local";
+import { localPortfolioHit, PORTFOLIO_INTENTS, SOBRE_CARTEIRA } from "@/lib/server/bot-portfolio";
 
 export const CDI_TREINO = 14.65;
 export const TAXAS_TREINO: RatesLite = { selicAnual: 14.75, cdiAnual: 14.65, ipca12m: 4.4 };
@@ -205,3 +207,46 @@ export class SessaoGenio {
 }
 
 export { normalize };
+
+export type TurnoServidor = Turno & { acoes: string[] };
+
+/**
+ * Conversa pela rota /api/bot/chat, que o app Android e o iOS usam: mesma ordem de decisão da rota
+ * (intenção, números da carteira, respostas locais), sem rede nem banco. Telas inteiras da carteira
+ * (visão, rebalanceamento) aparecem só como "[tela: …]", porque dependem do snapshot real.
+ */
+export class SessaoServidor {
+  private historico: { role: "user" | "assistant"; content: string }[] = [];
+
+  constructor(private ctx: BotPortfolioContext = CARTEIRA_TREINO, private rates: RatesLite = TAXAS_TREINO) {}
+
+  async falar(fala: string): Promise<TurnoServidor> {
+    this.historico.push({ role: "user", content: fala });
+    const intent = detectIntent(fala);
+    let bot = "";
+    let rota = "";
+    let acoes: string[] = [];
+    if (PORTFOLIO_INTENTS.includes(intent)) {
+      bot = `[tela: ${intent}]`;
+      rota = `tela:${intent}`;
+    } else {
+      const hit = intent === "help" && SOBRE_CARTEIRA.test(normText(fala)) ? localPortfolioHit(fala, this.ctx) : null;
+      if (hit?.kind === "text") {
+        bot = hit.text;
+        rota = "carteira";
+        acoes = (hit.actions ?? []).map((a) => (a.kind === "vender" ? `vender:${a.ticker}` : a.kind));
+      } else if (hit?.kind === "intent" && PORTFOLIO_INTENTS.includes(hit.intent)) {
+        bot = `[tela: ${hit.intent}]`;
+        rota = `tela:${hit.intent}`;
+      } else {
+        const local = await localBotReply(this.historico, this.rates.cdiAnual, this.rates);
+        bot = local.text;
+        rota = local.answered ? "local" : "sem_resposta";
+      }
+    }
+    this.historico.push({ role: "assistant", content: bot });
+    return { fala, bot, rota, acoes };
+  }
+}
+
+const normText = (raw: string) => raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");

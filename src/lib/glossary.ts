@@ -717,17 +717,26 @@ function fixTermTypos(t: string): string {
  * `bare`: aceita só o nome do termo ("FGC?"); desligado onde o nome sozinho já é um pedido, como "FIIs" para ver a carteira.
  */
 export function findTerms(raw: string, opts: { bare?: boolean } = {}): Term[] {
-  const t = clean(raw);
+  const t = stripSimplifier(clean(raw));
   const fixed = fixTermTypos(t);
   const typed = fixed !== t ? matchTerms(fixed, opts) : [];
   return typed.length ? typed : matchTerms(t, opts);
+}
+
+/** "Como se eu tivesse 12 anos", "pra leigo": pedido de linguagem simples, que o glossário já usa. */
+const SIMPLIFIER = /\b(?:como se (?:eu )?(?:tivesse|fosse|tiver|estivesse)(?: (?:uma? )?(?:crianca|leigo|burro|iniciante|\d+ anos?))?(?: de idade)?|(?:pra|para) (?:um |uma )?(?:leigos?|iniciantes?|crianca|burro|dummies)|(?:bem |mais )?(?:simples|facil|resumid[oa])(?:mente)?|(?:em|com) (?:poucas |palavras )?(?:palavras )?simples|sem (?:termos|palavras) tecnic\w+|de (?:um )?jeito (?:simples|facil)|de forma (?:simples|facil)|resumindo|rapidinho)\b/g;
+
+function stripSimplifier(t: string): string {
+  const out = t.replace(SIMPLIFIER, " ").replace(/\s+/g, " ").trim();
+  return out || t;
 }
 
 /** Pedido de continuação depois de uma definição. */
 const FOLLOW_EXAMPLE = /^(?:(?:me |pode |poderia )?(?:da|de|dar|mostra|mostre|tem|traz)\s+(?:um |uns |algum )?exemplos?|exemplos?|um exemplo|por exemplo|como assim|explica melhor|explique melhor|explica de novo|explica mais simples|mais simples|de um jeito mais simples|nao entendi|nao entendi direito|na pratica|e na pratica|como (?:fica|e) na pratica|tipo o que)(?: genio| muvo)?$/;
 
 export function asksExample(raw: string): boolean {
-  return FOLLOW_EXAMPLE.test(clean(raw));
+  const t = clean(raw);
+  return FOLLOW_EXAMPLE.test(t) || FOLLOW_EXAMPLE.test(stripSimplifier(t)) || /^(?:me )?(?:explica|explique|fala|conta)(?: isso| de novo| tudo)?(?: genio| muvo)?$/.test(stripSimplifier(t));
 }
 
 function matchTerms(t: string, opts: { bare?: boolean }): Term[] {

@@ -3,7 +3,7 @@
  * da carteira e atalhos conhecidos. Mantém o bot útil sem custo de API.
  */
 
-import { reservaAdviceText } from "@/lib/plan-view";
+import { reservaAdviceText, type BotAction } from "@/lib/plan-view";
 import { ALTERACAO_VERBO } from "@/lib/bot-intent";
 import { NUMBER_RE, parseNumber } from "@/lib/genie/calc";
 
@@ -26,7 +26,7 @@ export type LocalPortfolio = {
 
 export type LocalHit =
   | { kind: "intent"; intent: "visao" | "rebal" | "meta" | "avisos" | "fiis" | "whatsapp" | "perfil" | "pdf" }
-  | { kind: "text"; text: string; followups?: Array<"visao" | "rebal" | "meta" | "avisos" | "fiis"> };
+  | { kind: "text"; text: string; followups?: Array<"visao" | "rebal" | "meta" | "avisos" | "fiis">; actions?: BotAction[] };
 
 function norm(raw: string): string {
   return raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
@@ -91,7 +91,7 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
     return { kind: "intent", intent: "visao" };
   }
 
-  if (/renda fixa.*(variavel|bolsa)|(variavel|bolsa).*renda fixa|composicao|divisao da (minha )?carteira|como (esta|ta) (a )?(minha )?(divisao|distribuicao|alocacao)|quanto (em|de) cada/.test(t) && ctx.grandTotal > 0) {
+  if (/renda fixa.*(variavel|bolsa)|(variavel|bolsa).*renda fixa|composicao|divisao da (minha )?carteira|como (esta|ta) (a )?(minha )?(divisao|distribuicao|alocacao)|quanto (em|de) cada|concentrad|diversificad|diversifica\w*|desbalancead|(muito|pouco) (em |de )?(renda fixa|bolsa|acoes|fiis?)/.test(t) && ctx.grandTotal > 0) {
     const rf = ctx.sources.filter((s) => /renda fixa|prefixad|cdb|tesouro|lci|lca|pos.?fix|turbo|emergencia/i.test(`${s.nome} ${s.tipo}`)).reduce((s, x) => s + x.capital, 0);
     const outros = Math.max(0, ctx.grandTotal - rf - totalBolsa);
     const pct = (v: number) => `${((v / ctx.grandTotal) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
@@ -102,7 +102,7 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
         `- **Renda fixa e caixinhas** (Tesouro, CDB, Turbo): ${brl(rf)} (${pct(rf)})\n` +
         `- **Bolsa** (ações, FIIs, ETFs): ${brl(totalBolsa)} (${pct(totalBolsa)})\n` +
         (outros > 0 ? `- **Outros e saldo em conta**: ${brl(outros)} (${pct(outros)})\n` : "") +
-        "\nPara saber se está na proporção certa para o seu perfil, veja o rebalanceamento.",
+        `${concentracao(t, rf, totalBolsa, outros, ctx.grandTotal)}\nPara saber se está na proporção certa para o seu perfil, veja o rebalanceamento.`,
       followups: ["rebal", "visao"],
     };
   }
@@ -146,6 +146,9 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
     };
   }
 
+  const parado = matchDinheiroParado(t, question, Boolean(ctx.hasEmergenciaCaixinha), saldo?.capital);
+  if (parado) return parado;
+
   if (/saldo em conta|dinheiro parado|quanto (tem|ha|tenho) (na )?conta\b/.test(t)) {
     const text = saldo
       ? `Você tem **${brl(saldo.capital)}** em saldo em conta. Esse valor não rende: o plano sugere aplicar pelo rebalanceamento.`
@@ -172,12 +175,26 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
   }
 
   const tick = t.toUpperCase().match(/\b([A-Z]{4}\d{1,2})\b/);
-  if (/\b(?:vender|vendo|venda|comprar|compro|compra)\b/.test(t) && tick) {
+  if (/\b(?:vend[aeo]r?|vendi|vendendo|compr[aeo]r?|comprei|comprando)\b/.test(t) && tick) {
     const venda = /vend/.test(t);
+    const dono = ctx.holdings.find((x) => x.ticker.toUpperCase() === tick[1]);
+    const conselho = /\b(?:devo|deveria|vale|sera|compensa|melhor|posso)\b/.test(t);
+    if (venda && dono && !conselho) {
+      return {
+        kind: "text",
+        text:
+          `Eu não executo a venda de **${dono.ticker}** por você e não indico vender um papel isolado: vender só para "estancar" uma queda costuma realizar o prejuízo. ` +
+          `Se você já decidiu, toque em **Vender ${dono.ticker}** abaixo: abre a tela de venda, onde você revisa e confirma o registro (a ordem em si sai na sua corretora). Nada é vendido sem a sua confirmação.`,
+        followups: ["avisos", "rebal"],
+        actions: [{ kind: "vender", ticker: dono.ticker }],
+      };
+    }
     return {
       kind: "text",
       text: venda
-        ? "Eu não indico compra ou venda de um papel isolado. Olhe o aviso de preço (se houver), o seu perfil e o rebalanceamento: vender só para 'estancar' uma queda costuma realizar o prejuízo."
+        ? dono
+          ? "Eu não indico compra ou venda de um papel isolado. Olhe o aviso de preço (se houver), o seu perfil e o rebalanceamento: vender só para 'estancar' uma queda costuma realizar o prejuízo."
+          : `Você não tem **${tick[1]}** na carteira do Muvo, então não há o que vender por aqui. Eu também não executo ordens: elas saem na sua corretora.`
         : "Eu não indico compra ou venda de um papel isolado, e não faço a ordem por você: ela sai na sua corretora. Veja no rebalanceamento se a sua carteira tem espaço para essa classe de ativo antes de decidir.",
       followups: ["avisos", "rebal"],
     };
@@ -194,9 +211,6 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
       };
     }
   }
-
-  const parado = matchDinheiroParado(t, question, Boolean(ctx.hasEmergenciaCaixinha));
-  if (parado) return parado;
 
   if (/o que fazer (agora|com (o )?saldo)|proxima acao|por onde comeco|nao sei o que fazer/.test(t)) {
     if (ctx.alerts.length) return { kind: "intent", intent: "avisos" };
@@ -320,6 +334,31 @@ function valorCitado(t: string): number | null {
 }
 
 
+/** Veredito curto de concentração quando a pergunta cita uma classe ("muito concentrada em renda fixa?"). */
+function concentracao(t: string, rf: number, bolsa: number, outros: number, total: number): string {
+  const pergunta = /concentrad|muito|pouco|diversific|desbalancead/.test(t);
+  if (!pergunta || total <= 0) return "";
+  const classes = [
+    { nome: "renda fixa", valor: rf, citada: /renda fixa/.test(t) },
+    { nome: "bolsa", valor: bolsa, citada: /bolsa|acoes|fiis?/.test(t) },
+    { nome: "outros e saldo em conta", valor: outros, citada: false },
+  ];
+  const maior = [...classes].sort((a, b) => b.valor - a.valor)[0];
+  const alvo = classes.find((c) => c.citada) ?? maior;
+  const p = (alvo.valor / total) * 100;
+  const fmt = `${p.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}%`;
+  const veredito =
+    p >= 70 ? `**Sim, bem concentrada**: ${fmt} em ${alvo.nome}.`
+    : p >= 50 ? `**Um pouco**: ${fmt} em ${alvo.nome}, a maior parte da carteira.`
+    : `**Não**: ${fmt} em ${alvo.nome}, sem uma classe dominando.`;
+  const nota = alvo.nome === "renda fixa" && p >= 50
+    ? " Concentrar em renda fixa não é erro por si só (protege a reserva e reduz oscilação), mas limita o potencial de crescimento no longo prazo."
+    : alvo.nome === "bolsa" && p >= 50
+      ? " Muita bolsa aumenta a oscilação: confira se a sua reserva de emergência está completa antes de aumentar o risco."
+      : "";
+  return `\n${veredito}${nota}\n`;
+}
+
 /**
  * Pedido para o bot mexer em algo ("atualiza minha meta", "adiciona 500 na turbo"): ele só consulta e explica,
  * então diz isso de forma clara e aponta a tela certa, em vez de responder com outra coisa.
@@ -365,14 +404,15 @@ export function matchPedidoAlteracao(t: string): LocalHit | null {
 }
 
 /** "Tô com 10 mil parado na conta, o que eu faço?": dinheiro sem rendimento tem uma ordem de prioridades. */
-export function matchDinheiroParado(t: string, original: string, hasEmergenciaCaixinha: boolean): LocalHit | null {
+export function matchDinheiroParado(t: string, original: string, hasEmergenciaCaixinha: boolean, saldoConta?: number): LocalHit | null {
   const parado =
     /\b(?:parad[oa]s?|sobrou|sobrando|sem render|sem rendimento|na conta corrente|dormindo)\b/.test(t) &&
     /\b(?:dinheiro|grana|mil|reais|valor|conta|sobra)\b|\d/.test(t);
-  const pergunta = /\b(?:fazer|faco|devo|posso|invisto|investir|aplico|aplicar|coloco|colocar|guardo|guardar|onde|o que)\b/.test(t);
-  if (!parado || !pergunta || /^(?:o que|oque) (?:e|sao)\b/.test(t)) return null;
+  const consulta = /\b(?:quanto|qual|quais|saldo)\b|^(?:o que|oque) (?:e|sao)\b/.test(t);
+  if (!parado || consulta) return null;
   const valor = valorCitado(original.toLowerCase());
-  const quanto = valor ? `Com ${brl(valor)} parados, a ordem é esta:` : "Dinheiro parado na conta não rende, e a inflação come o poder de compra dele. A ordem é esta:";
+  const parados = valor ?? (saldoConta && saldoConta > 0 ? saldoConta : null);
+  const quanto = parados ? `Com ${brl(parados)} parados, a ordem é esta:` : "Dinheiro parado na conta não rende, e a inflação come o poder de compra dele. A ordem é esta:";
   const reserva = hasEmergenciaCaixinha
     ? "1. **Reserva de emergência primeiro** (cerca de 6 meses de gastos): complete a sua caixinha **Emergência** em **Tesouro Selic** ou **CDB 100% do CDI com liquidez diária**, nunca na poupança."
     : "1. **Reserva de emergência primeiro** (cerca de 6 meses de gastos) em **Tesouro Selic** ou **CDB 100% do CDI com liquidez diária**, nunca na poupança. Crie uma caixinha **Emergência** para acompanhar.";

@@ -5,10 +5,11 @@ import { detectIntent, keywordIntent, type Intent } from "@/lib/bot-intent";
 import { msgToMarkdown } from "@/lib/bot-markdown";
 import { requireBotUser } from "@/lib/server/bot-auth";
 import { localBotReply, type LocalMessage } from "@/lib/server/bot-local";
-import { botContextFromSnapshot, localPortfolioHit, PORTFOLIO_INTENTS, portfolioReply } from "@/lib/server/bot-portfolio";
+import { botContextFromSnapshot, localPortfolioHit, PORTFOLIO_INTENTS, portfolioReply, SOBRE_CARTEIRA } from "@/lib/server/bot-portfolio";
 import { getCachedSnapshot } from "@/lib/server/portfolio-snapshot";
 import { fetchMarketRates } from "@/lib/market-research";
 import { FALLBACK_CDI } from "@/lib/investment-rates";
+import type { BotAction } from "@/lib/plan-view";
 import { limitar } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
@@ -16,9 +17,6 @@ export const maxDuration = 60;
 
 const DAILY_LIMIT = 60;
 const MAX_TURNS = 12;
-
-/** Pergunta que pode falar da carteira da pessoa: só nesses casos o servidor carrega o snapshot. */
-const SOBRE_CARTEIRA = /\b(minha|meu|minhas|meus|tenho|quanto|carteira|renda|reserva|turbo|caixinha|saldo|bolsa|fiis?|acoes|patrimonio|aviso|alerta|meta|rebalanc|aporte|onde|visao|resumo|score|proventos?|dividend\w*|prejuizo|resultado|vender|fazer|proxima|comeco|ajuda|fixa|prefixad|parad[oa]s?|sobrou|sobrando|atualiz\w*|adicion\w*|deposit\w*|resgat\w*)\b|\b[a-z]{4}\d{1,2}\b/;
 
 function norm(raw: string): string {
   return raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -76,7 +74,7 @@ export async function POST(request: Request) {
     if (intent === "help" && SOBRE_CARTEIRA.test(norm(last))) {
       const s = await getCachedSnapshot(auth.userId);
       const hit = localPortfolioHit(last, botContextFromSnapshot(s));
-      if (hit?.kind === "text") return ok(hit.text, true);
+      if (hit?.kind === "text") return ok(hit.text, true, hit.actions);
       if (hit?.kind === "intent" && PORTFOLIO_INTENTS.includes(hit.intent)) {
         return ok(msgToMarkdown(await portfolioReply(hit.intent, s, last)), true);
       }
@@ -100,11 +98,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "O assistente está indisponível agora. Tente de novo em instantes." }, { status: 502 });
   }
 
-  function ok(text: string, answered: boolean) {
+  function ok(text: string, answered: boolean, actions: BotAction[] = []) {
     if (!answered || looksUnanswered(text)) {
       const pergunta = feedbackText(pergunta0);
       void recordBotFeedback(userId0, "sem_resposta", pergunta, feedbackText(text)).catch(() => {});
     }
-    return NextResponse.json({ reply: text, actions: [] });
+    return NextResponse.json({ reply: text, actions });
   }
 }
