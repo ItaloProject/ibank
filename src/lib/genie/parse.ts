@@ -23,7 +23,7 @@ export type GenieCommand =
   | { kind: "spend"; name: string; value: number | null; group: string | null; calc?: string }
   | { kind: "createGroups"; names: string[] }
   | { kind: "addIncome"; description: string; value: number }
-  | { kind: "query"; topic: "sobra" | "dia" | "gasto" | "renda" | "fixos" | "maiores" | "estourados" | "resumo" | "dicas"; target: string | null }
+  | { kind: "query"; topic: "sobra" | "dia" | "gasto" | "renda" | "fixos" | "maiores" | "estourados" | "pagar" | "resumo" | "dicas"; target: string | null }
   | { kind: "cut"; pct: number | null; value: number | null; target: string }
   | { kind: "save"; total: number; months: number | null; monthly: number | null }
   | { kind: "compound"; monthly: number; initial: number; rateMonth: number; months: number; rateLabel: string }
@@ -33,7 +33,8 @@ export type GenieCommand =
   /** Pedido de item sem valor (ou sem nome): o Gênio pergunta o que falta. */
   | { kind: "draftItem"; name: string | null; group: string | null }
   | { kind: "draftIncome"; description: string | null }
-  | { kind: "draftSpend"; name: string; group: string | null }
+  /** `name` vazio: "gastei 50" sem dizer em quê; `value` guarda o que já foi dito. */
+  | { kind: "draftSpend"; name: string; group: string | null; value?: number }
   | { kind: "help" }
   /** Conversa simples ("oi", "interessante", "obrigado"). */
   | { kind: "chat"; topic: ChatTopic }
@@ -387,6 +388,11 @@ function parseRules(t: string, groups: string[], cdiAnual: number): GenieCommand
     const { list, group } = splitGroup(body.replace(/^(?:em|no|na|nos|nas|com|pro|pra|para)\s+/, ""), groups);
     const name = cleanName(list.replace(/^(?:em|no|na|nos|nas|com|pro|pra|para)\s+/, ""));
     const g = group ? findGroup(group, groups) ?? group : null;
+    const soValor = body.match(new RegExp(String.raw`^(${N})(?:\s+reais)?$`));
+    if (soValor && /^(?:gastei|gastamos|paguei|pagamos|comprei|compramos|torrei)$/.test(verb)) {
+      const v = num(soValor[1]);
+      if (v !== null && v > 0) return { kind: "draftSpend", name: "", group: null, value: v };
+    }
     if (name && !/^\d/.test(name)) {
       if (value === null && !/^pag/.test(verb)) return { kind: "draftSpend", name, group: g };
       return { kind: "spend", name, value, group: g };
@@ -480,7 +486,7 @@ function parseRules(t: string, groups: string[], cdiAnual: number): GenieCommand
       ? { rateMonth: Math.pow(1 + ((num(cdi[1]) ?? 100) / 100) * (cdiAnual / 100), 1 / 12) - 1, label: `${fmtPct(num(cdi[1]) ?? 100)} do CDI` }
       : rateFrom(t);
     const monthly = num(t.match(new RegExp(String.raw`(${N})\s*(?:reais\s*)?(?:por mes|ao mes|mensal|todo mes|mensais)`))?.[1]);
-    const first = num(t.match(new RegExp(String.raw`(${N})(?!\s*%)`))?.[1]);
+    const first = num(t.match(new RegExp(String.raw`(${N})(?![\d.,])(?!\s*(?:%|anos?\b|mes(?:es)?\b|dias?\b|semanas?\b|x\b|vezes\b))`))?.[1]);
     if (months && rate) {
       const initial = monthly !== null && first === monthly ? 0 : first ?? 0;
       if (monthly || initial) return { kind: "compound", monthly: monthly ?? 0, initial, rateMonth: rate.rateMonth, months, rateLabel: rate.label };
@@ -518,8 +524,9 @@ function parseRules(t: string, groups: string[], cdiAnual: number): GenieCommand
   if (/por dia|diari|por semana/.test(t) && /(gastar|posso|sobra|tenho)/.test(t)) return { kind: "query", topic: "dia", target: null };
   if (/sobr|saldo do mes|quanto (ainda )?(tenho|resta)|quanto fica livre/.test(t)) return { kind: "query", topic: "sobra", target: null };
   if (/maior(es)? gast|onde (mais )?gasto|gastando mais|top gastos/.test(t)) return { kind: "query", topic: "maiores", target: null };
+  if (/falta pagar|faltam pagar|resta pagar|restam pagar|falta a pagar|contas? (?:a pagar|pendentes?|em aberto|ainda)|o que (?:ainda )?(?:falta|tenho (?:que|de|pra|para)) pagar|ainda (?:tenho|preciso) (?:que |de )?pagar/.test(t)) return { kind: "query", topic: "pagar", target: null };
   if (/estour|acima do planejado|passou do planejado|passei do/.test(t)) return { kind: "query", topic: "estourados", target: null };
-  if (/fixos|variaveis/.test(t) && /(quanto|%|percent|parte|proporcao)/.test(t)) return { kind: "query", topic: "fixos", target: null };
+  if (/fixos|variaveis/.test(t) && /(quanto|%|percent|parte|proporcao|total|soma|somando|valor)/.test(t)) return { kind: "query", topic: "fixos", target: null };
   if (/(minha renda|quanto ganho|renda do mes|quanto recebo)/.test(t)) return { kind: "query", topic: "renda", target: null };
   m = t.match(/quanto (?:eu )?(?:gastei|gasto|ja gastei|foi)(?:\s+(?:em|no|na|com|de|do|da|nos|nas)\s+(.+))?/);
   if (m) return { kind: "query", topic: "gasto", target: m[1] ? cleanName(m[1]) : null };
@@ -532,7 +539,7 @@ function parseRules(t: string, groups: string[], cdiAnual: number): GenieCommand
   if (/\d/.test(t)) {
     const { list, group } = splitGroup(t, groups);
     const bare = splitList(list).map(nameAndValue);
-    const ok = bare.length > 0 && bare.every((x) => x && x.name.split(" ").length <= 4 && !/\d/.test(x.name));
+    const ok = bare.length > 0 && bare.every((x) => x && x.name.split(" ").length <= 4 && !/\d/.test(x.name) && !/^(?:na verdade|e mais|mais|foram|foi|era)\b/.test(x.name));
     if (ok) return { kind: "addItems", items: bare.map((x) => ({ name: capitalize(x!.name), value: x!.value, type: null })), group, bare: true };
   }
 

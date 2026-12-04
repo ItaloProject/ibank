@@ -18,7 +18,7 @@ const DAILY_LIMIT = 60;
 const MAX_TURNS = 12;
 
 /** Pergunta que pode falar da carteira da pessoa: só nesses casos o servidor carrega o snapshot. */
-const SOBRE_CARTEIRA = /\b(minha|meu|minhas|meus|tenho|quanto|carteira|renda|reserva|turbo|caixinha|saldo|bolsa|fiis?|acoes|patrimonio|aviso|alerta|meta|rebalanc|aporte|onde|visao|resumo|score|proventos?|dividend\w*|prejuizo|resultado|vender|fazer|proxima|comeco|ajuda|fixa|prefixad)\b|\b[a-z]{4}\d{1,2}\b/;
+const SOBRE_CARTEIRA = /\b(minha|meu|minhas|meus|tenho|quanto|carteira|renda|reserva|turbo|caixinha|saldo|bolsa|fiis?|acoes|patrimonio|aviso|alerta|meta|rebalanc|aporte|onde|visao|resumo|score|proventos?|dividend\w*|prejuizo|resultado|vender|fazer|proxima|comeco|ajuda|fixa|prefixad|parad[oa]s?|sobrou|sobrando|atualiz\w*|adicion\w*|deposit\w*|resgat\w*)\b|\b[a-z]{4}\d{1,2}\b/;
 
 function norm(raw: string): string {
   return raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -84,7 +84,7 @@ export async function POST(request: Request) {
 
     const rates = await fetchMarketRates().catch(() => null);
     const cdi = rates?.cdiAnual ?? FALLBACK_CDI;
-    const local = await localBotReply(messages, cdi);
+    const local = await localBotReply(messages, cdi, rates);
     if (local.answered) return ok(local.text, true);
 
     // Último recurso: palavra-chave de uma tela da carteira.

@@ -30,6 +30,7 @@ export function canonicalize(input: string): string {
 
   // Gasto real
   sub(/^(?:rachei|desembolsei|deixei|larguei|queimei|meti|dei|gastou|gastaram|gastamos|gasto(?!\s+(?:real|reais)$)|tive um gasto de|tive gasto de|fiz uma compra de|fiz um gasto de|fiz uma comprinha de|comprinha de|compra de)\s+/, "gastei ");
+  sub(new RegExp(String.raw`^(?:botei|bota)\s+(${N})\s+(?:reais\s+)?de\s+`), "gastei $1 em ");
   sub(new RegExp(String.raw`^(?:saiu|sairam|foi embora|foram embora)\s+(${N})\s+`), "gastei $1 ");
   sub(/^(?:pagamos|pago)\s+/, "paguei ");
 

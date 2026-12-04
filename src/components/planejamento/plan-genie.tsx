@@ -54,6 +54,7 @@ type Pending =
   | { kind: "item"; group: string | null }
   | { kind: "itemValue"; name: string; group: string | null }
   | { kind: "spendValue"; name: string; group: string | null }
+  | { kind: "spendName"; value: number; group: string | null }
   | { kind: "incomeValue"; description: string | null };
 
 /** Último item mexido, para "na verdade é 110" e "mais 20 nele". */
@@ -791,6 +792,7 @@ export function PlanGenie(props: Props) {
         if (!cmd.name) return ask({ kind: "item", group: cmd.group }, `Qual item e quanto planejar${cmd.group ? ` em ${cmd.group.toUpperCase()}` : ""}?`, "Exemplo: Netflix 55. Pode mandar vários: Netflix 55, Spotify 22.");
         return ask({ kind: "itemValue", name: cmd.name, group: cmd.group }, `Quanto planejar para ${cmd.name}?`, "Só o valor, por exemplo 55.");
       case "draftSpend":
+        if (!cmd.name && cmd.value) return ask({ kind: "spendName", value: cmd.value, group: cmd.group }, `Em que você gastou ${money(cmd.value)}?`, "Só o nome, por exemplo mercado.");
         return ask({ kind: "spendValue", name: cmd.name, group: cmd.group }, `Quanto você gastou em ${cmd.name}?`, "Só o valor, por exemplo 80.");
       case "draftIncome":
         return ask({ kind: "incomeValue", description: cmd.description }, `Qual o valor${cmd.description ? ` de ${cmd.description}` : " da renda"}?`, cmd.description ? "Só o valor, por exemplo 5.000." : "Exemplo: 5.000 de salário.");
@@ -859,6 +861,7 @@ export function PlanGenie(props: Props) {
         if (cmd.kind === "unknown") return `adicionar ${text}${inGroup(p.group)}`;
         return null;
       case "spendValue": return cmd.kind === "unknown" || cmd.kind === "calc" ? `gastei ${value} em ${p.name}${inGroup(p.group)}` : null;
+      case "spendName": return cmd.kind === "unknown" || cmd.kind === "term" || cmd.kind === "chat" ? `gastei ${p.value} em ${text.replace(/^(?:em|no|na|nos|nas|com)\s+/i, "")}${inGroup(p.group)}` : null;
       case "incomeValue": return cmd.kind === "unknown" || cmd.kind === "calc" ? `recebi ${value}${p.description ? ` de ${p.description}` : ""}` : null;
     }
   }

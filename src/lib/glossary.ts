@@ -271,7 +271,7 @@ export const TERMS: Term[] = [
     id: "rebalanceamento",
     name: "Rebalanceamento",
     category: "Estratégia e risco",
-    aliases: ["rebalanceamento", "rebalancear carteira"],
+    aliases: ["rebalanceamento", "rebalancear carteira", "rebalancear", "rebalanceio", "rebalancear a carteira"],
     text: "É ajustar a carteira de volta para a divisão planejada quando uma parte cresce demais ou de menos. O jeito mais barato é direcionar os próximos aportes para o que ficou abaixo, sem vender.",
     related: ["diversificacao", "perfil-investidor", "aporte"],
   },

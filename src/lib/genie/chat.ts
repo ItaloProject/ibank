@@ -8,7 +8,7 @@ const TOPICS: [ChatTopic, RegExp][] = [
   ["howAreYou", /\b(?:tudo (?:bem|bom|certo|joia|tranquilo)|como (?:voce|vc) (?:esta|ta|vai)|como vai|como (?:esta|ta) (?:voce|vc))\b/],
   ["complaint", /\b(?:burro|inutil|horrivel|pessimo|nao gostei|nao entende nada|nao serve|nao funciona|que droga|ruim demais)\b/],
   ["praise", /^(?:(?:voce|vc) e (?:muito |demais de )?(?:bom|boa|otimo|otima|incrivel|demais|top|fera|genial)|gostei(?: muito)?|adorei|amei|parabens|muito bom|excelente|sensacional|que incrivel)$/],
-  ["thanks", /^(?:muito |muitissimo )?(?:obrigad[oa]|brigad[oa]|obg|valeu|vlw|agradeco|thanks|grato|grata)(?: (?:genio|muvo|demais|mesmo|pela ajuda|viu))*$/],
+  ["thanks", /^(?:(?:ajudou|ajudo|me ajudou)(?: muito| bastante| demais)? )?(?:muito |muitissimo )?(?:obrigad[oa]|brigad[oa]|obg|valeu|vlw|agradeco|thanks|grato|grata)(?: (?:genio|muvo|demais|mesmo|pela ajuda|viu|ajudou(?: muito| bastante| demais)?|era isso|por tudo|de novo|pelas dicas|pela explicacao))*$/],
   ["bye", /^(?:tchau|ate mais|ate logo|ate amanha|ate depois|flw|falou|fui|bye|boa noite e ate amanha)$/],
   ["test", /^(?:teste+|testando|testar|test|testing|so (?:um )?teste|(?:e )?(?:um )?teste|alguem ai|tem alguem ai|(?:voce|vc) (?:esta|ta) (?:ai|funcionando|on|online)|funciona|ta funcionando|esta funcionando)$/],
   ["laugh", /^(?:k{3,}|(?:ha){2,}h?|(?:he){2,}h?|(?:rs)+|kk+k*)$/],

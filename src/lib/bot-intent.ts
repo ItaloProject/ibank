@@ -1,4 +1,5 @@
 import type { RiskProfile } from "@/lib/rebalance";
+import { faqReply } from "@/lib/bot-faq";
 
 export type Intent = "visao" | "rebal" | "fiis" | "meta" | "explica_meta" | "aporte_prazo" | "whatsapp" | "perfil" | "transicao" | "pdf" | "avisos" | "help";
 
@@ -25,7 +26,7 @@ export function keywordIntent(raw: string): Intent | null {
   if (/^(minha |a )?meta( de renda)?$/.test(t)) return "meta";
   // Quanto aportar para chegar até um ano: "aporte para 2027", "em 2027 preciso aumentar meu aporte para quanto".
   if (/\b(?:aporte|aportar|aportes)\b/.test(t) && /\b20\d{2}\b/.test(t) && (/quanto|preciso|precis|aument|devo|chegar/.test(t) || t.split(" ").length <= 4)) return "aporte_prazo";
-  if (/\bmeta\b/.test(t) && /explic|explique|explica|como (funciona|e calculad|eh calculad)|como voce calcula|de onde vem|por que/.test(t)) return "explica_meta";
+  if (/\bmeta\b/.test(t) && /explic|explique|explica|como (funciona|e calculad|eh calculad)|calculad|como voce calcula|de onde vem|por que/.test(t)) return "explica_meta";
   if (/quanto falta|qnto falta|minha meta|quando chego|que ano|prazo da meta|ritmo atual/.test(t)) return "meta";
   if (/pdf|baixar|download|imprim/.test(t)) return "pdf";
   if (/whats|zap|wpp/.test(t)) return "whatsapp";
@@ -54,6 +55,9 @@ export function keywordIntent(raw: string): Intent | null {
   return null;
 }
 
+/** Pedido para o bot alterar algo (atualizar meta, registrar aporte): ele só consulta e orienta. */
+export const ALTERACAO_VERBO = /^(?:(?:pode|consegue|poderia|da pra|bora|quero|preciso|vou|genio|muvo)\s+)*(?:me\s+)?(?:atualiz\w*|mud\w*|alter\w*|troc\w*|defin\w*|colo(?:ca|que|car)|adicion\w*|regist\w*|apag\w*|exclu\w*|remov\w*|zer(?:a|e|ar)|deposit\w*|transfir\w*|saca\w*|saque|resgat\w*|aument\w*|diminu\w*|reduz\w*)\b/;
+
 const QUESTION = /\?\s*$|^(o que|oque|como|por ?que|pq|qual|quais|quanto|quando|onde|devo|vale|posso|sera|e se|explica|me explica|me fala|diferenca)\b/;
 
 /** Perguntas que as respostas prontas respondem melhor que a IA (números já calculados). */
@@ -72,6 +76,8 @@ export function detectIntent(raw: string): Intent {
   if (keywordIntent(t) === "explica_meta") return "explica_meta";
   if (keywordIntent(t) === "aporte_prazo") return "aporte_prazo";
   if (words <= 3 && profileTarget(t) && !DEFINITION.test(t)) return "transicao";
+  if (ALTERACAO_VERBO.test(t) && !/\bperfil\b/.test(t)) return "help";
+  if (words <= 16 && faqReply(raw)) return "help";
   if (words > 7) return "help";
   if (QUESTION.test(t) && !TEMPLATE_QUESTION.test(t)) return "help";
   return keywordIntent(t) ?? "help";

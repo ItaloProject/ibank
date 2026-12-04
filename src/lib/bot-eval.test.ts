@@ -30,6 +30,10 @@ const CASOS: Caso[] = [
   { pergunta: "reserva", motor: "carteira", deve: /6 meses/ },
   { pergunta: "Emergência", motor: "carteira", deve: /6 meses/ },
   { pergunta: "Tesouro Selic ou CDB para a reserva?", motor: "carteira", deve: /Tesouro Selic/ },
+  { pergunta: "tô com 10 mil parado na conta, o que eu faço?", motor: "carteira", deve: /Reserva de emergência primeiro/ },
+  { pergunta: "quanto tenho de renda fixa e quanto de variável?", motor: "carteira", deve: /Bolsa/ },
+  { pergunta: "atualiza minha meta de renda pra 2 mil", motor: "carteira", deve: /não altero a sua meta/ },
+  { pergunta: "devo vender ITUB4?", motor: "carteira", deve: /não indico compra ou venda/ },
   { pergunta: "quanto rende 10000 em 12 meses no CDB 100% do CDI", motor: "ferramenta", args: { valor: 10000, meses: 12, produto: "cdb", percentual_cdi: 100 }, deve: /10\.825,00/ },
   { pergunta: "quanto rende 10000 em 12 meses na LCI a 100% do CDI", motor: "ferramenta", args: { valor: 10000, meses: 12, produto: "lci", percentual_cdi: 100 }, deve: /11\.000,00/ },
 ];

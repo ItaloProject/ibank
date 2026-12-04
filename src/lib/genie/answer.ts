@@ -334,6 +334,22 @@ function query(topic: Extract<GenieCommand, { kind: "query" }>["topic"], target:
       };
     }
 
+    case "pagar": {
+      const pend = s.items
+        .map((i) => ({ i, falta: i.planned - i.actual }))
+        .filter((x) => x.falta > 0)
+        .sort((a, b) => b.falta - a.falta);
+      const total = pend.reduce((sum, x) => sum + x.falta, 0);
+      if (!pend.length) return { title: `Nada pendente em ${s.monthLabel}`, tone: "good", value: "Tudo pago", note: "Todos os itens já chegaram ao valor planejado." };
+      return {
+        title: `Falta pagar em ${s.monthLabel}`,
+        value: money(total),
+        raw: total,
+        lines: pend.slice(0, 6).map((x) => ({ label: x.i.name, value: money(x.falta) })),
+        note: pend.length > 6 ? `E mais ${pend.length - 6} ${pend.length - 6 === 1 ? "item" : "itens"}.` : "Diferença entre o planejado e o que já foi gasto em cada item.",
+      };
+    }
+
     case "maiores": {
       const top = [...s.items].sort((a, b) => (b.actual || b.planned) - (a.actual || a.planned)).slice(0, 5);
       if (!top.length) return { title: "Ainda não há itens neste mês." };

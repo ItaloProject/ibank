@@ -22,8 +22,9 @@ import {
 export { EXPLAIN_GOAL_EVENT, EXPLAIN_GOAL_QUESTION } from "@/lib/bot-replies";
 import { detectIntent, keywordIntent, profileTarget, type Intent } from "@/lib/bot-intent";
 import { matchLocalPortfolio } from "@/lib/bot-local";
+import { faqReply, ratesReply, type RatesLite } from "@/lib/bot-faq";
 import { askAbout, asksExample, findTerms, holdingsFor, termById, termExample, termMarkdown, type Term } from "@/lib/glossary";
-import { dayYieldReply, financeReply, missingPeriodReply, withPendingPeriod, type DayYield } from "@/lib/genie/local-answer";
+import { dayYieldReply, financeReply, missingPeriodReply, withPendingPeriod, yieldMemory, type DayYield } from "@/lib/genie/local-answer";
 import { answerMarkdown } from "@/lib/genie/answer";
 import { chatTopic, investorChatText, looksLikeWebQuestion } from "@/lib/genie/chat";
 import { SNOOZE_DAYS, alertStatus, snoozeChoice, type AlertChoices } from "@/lib/alert-choices";
@@ -573,7 +574,7 @@ export function InvestorBot({
   }
 
   /** Glossário ou conta pronta: a mesma resposta do Gênio, sem chamar a inteligência artificial. */
-  function localReply(question: string, cdi: number): Msg | null {
+  function localReply(question: string, cdi: number, rates?: RatesLite | null): Msg | null {
     const pending = pendingPeriodRef.current;
     pendingPeriodRef.current = null;
     const full = withPendingPeriod(pending, question);
@@ -589,6 +590,11 @@ export function InvestorBot({
     if (topic) {
       const text = investorChatText(topic);
       return { id: uid(), role: "bot", blocks: [{ kind: "md", text }], ai: text, q: question, followups: ["visao", "rebal"] };
+    }
+    const faq = faqReply(question, prev?.id ?? null) ?? ratesReply(question, rates);
+    if (faq) {
+      lastTermRef.current = prev;
+      return { id: uid(), role: "bot", blocks: [{ kind: "md", text: faq }], ai: faq, q: question, followups: ["visao", "rebal"] };
     }
     const byDays = dayYieldReply(full, cdi, lastDayRef.current);
     if (byDays) {
@@ -606,6 +612,7 @@ export function InvestorBot({
     const calc = financeReply(full, cdi) ?? missingPeriodReply(full);
     if (!calc) return null;
     if (missingPeriodReply(full)) pendingPeriodRef.current = full;
+    lastDayRef.current = yieldMemory(full) ?? lastDayRef.current;
     const text = answerMarkdown(calc);
     return { id: uid(), role: "bot", blocks: [{ kind: "md", text }], ai: text, q: question, followups: ["visao", "rebal"] };
   }
@@ -715,8 +722,9 @@ export function InvestorBot({
         if (localHit?.kind === "intent" && localHit.intent === "rebal") {
           reply = await rebalance();
         } else {
-          const cdi = (await loadResearch())?.rates?.cdiAnual ?? FALLBACK_CDI;
-          const local = localReply(userText, cdi);
+          const rates = (await loadResearch())?.rates ?? null;
+          const cdi = rates?.cdiAnual ?? FALLBACK_CDI;
+          const local = localReply(userText, cdi, rates);
           if (local) await new Promise((r) => setTimeout(r, THINK_MS));
           reply = local ?? (await learnedReply(userText)) ?? (await askLocalOnly(userText));
         }

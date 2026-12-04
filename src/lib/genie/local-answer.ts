@@ -36,6 +36,19 @@ export function dayYieldReply(text: string, cdi: number, prev?: DayYield | null)
   return cmd ? { answer: financeAnswer(cmd, cdi, null), cmd } : null;
 }
 
+/**
+ * Aplicação da última pergunta de rendimento, em forma de "por dias", para o próximo prazo
+ * ("e em 1 ano?") reaproveitar valor e produto, tanto se ela veio por dias quanto por meses.
+ */
+export function yieldMemory(text: string): DayYield | null {
+  const cmd = parseFinance(normalize(text).replace(/[?!.]+$/, "").trim());
+  if (cmd?.kind === "dayYield") return cmd;
+  if (cmd?.kind === "netYield") {
+    return { kind: "dayYield", amount: cmd.amount, product: cmd.product, pct: cmd.pct, rateYear: cmd.rateYear, days: Math.round((cmd.months * 365) / 12), businessDays: null, mil: false };
+  }
+  return null;
+}
+
 export function dayYieldAnswer(text: string, cdi: number): GenieAnswer | null {
   return dayYieldReply(text, cdi)?.answer ?? null;
 }
@@ -71,13 +84,27 @@ export function withPendingPeriod(pending: string | null, text: string): string 
 /** Só um prazo, sem valor nem produto: herda a aplicação anterior. */
 function followUpDays(t: string, prev?: DayYield | null): DayYield | null {
   if (!prev) return null;
-  const m = t.match(/\b(\d+)\s*(dias?|semanas?)(\s+uteis)?\b/);
+  const pctOnly = t.match(/^(?:e |mas )?(?:a|com|em|se (?:for|fosse|rendesse|pagasse)|se fosse a)\s*(\d+(?:[.,]\d+)?)\s*%(?:\s*do\s*cdi)?$/);
+  if (pctOnly) {
+    const pct = Number(pctOnly[1].replace(",", "."));
+    if (pct > 0 && pct <= 400 && prev.rateYear === null) return { ...prev, pct };
+  }
+  const m = t.match(/\b(\d+)\s*(dias?|semanas?|meses|mes|anos?)(\s+uteis)?\b/);
   if (!m) return null;
   const restDigits = t.replace(m[0], " ").replace(/\d+\s*%/g, " ");
   if (/\d/.test(restDigits) || /\b(?:cdb|lci|lca|tesouro|poupanca|cdi)\b/.test(t)) return null;
   const n = Number(m[1]);
   const uteis = !!m[3];
-  const days = uteis ? Math.round((n * 7) / 5) : m[2].startsWith("semana") ? n * 7 : n;
+  const unit = m[2];
+  const days = uteis
+    ? Math.round((n * 7) / 5)
+    : unit.startsWith("semana")
+      ? n * 7
+      : unit.startsWith("mes")
+        ? Math.round((n * 365) / 12)
+        : unit.startsWith("ano")
+          ? n * 365
+          : n;
   return { ...prev, days, businessDays: uteis ? n : null };
 }
 
