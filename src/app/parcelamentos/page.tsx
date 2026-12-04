@@ -465,17 +465,10 @@ function ParcelamentosContent({ userId }: { userId: string }) {
           )}
 
           {plans.length > 0 && (
-            <div className="space-y-2">
-              <Button type="button" className="min-h-12 w-full rounded-xl text-base" onClick={openNew}>
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Novo parcelamento
-              </Button>
-              {dueThisMonth.length > 0 && (
-                <Button type="button" variant="outline" className="min-h-12 w-full rounded-xl text-base" onClick={() => void handlePayMonth()}>
-                  Marcar do mês ({dueThisMonth.length})
-                </Button>
-              )}
-            </div>
+            <Button type="button" className="min-h-12 w-full rounded-xl text-base" onClick={openNew}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Novo parcelamento
+            </Button>
           )}
 
           {plans.length === 0 ? emptyState : listas(false)}
