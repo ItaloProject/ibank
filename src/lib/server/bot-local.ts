@@ -1,4 +1,4 @@
-import { findTerms, termMarkdown } from "@/lib/glossary";
+import { asksExample, findTerms, termExample, termMarkdown } from "@/lib/glossary";
 import { dayYieldReply, financeKind, financeReply, missingPeriodReply, withPendingPeriod, yieldHistory } from "@/lib/genie/local-answer";
 import { OFERTA } from "@/lib/server/bot-conversa";
 import { answerMarkdown } from "@/lib/genie/answer";
@@ -59,6 +59,14 @@ export async function localBotReply(messages: LocalMessage[], cdi: number, rates
 
   const alteracao = matchPedidoAlteracao(last.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim());
   if (alteracao?.kind === "text") return { text: alteracao.text, answered: true };
+
+  if (asksExample(last)) {
+    const termo = messages.slice(0, -1).filter((m) => m.role === "user").reverse().slice(0, 3).map((m) => findTerms(m.content).at(-1)).find(Boolean);
+    if (termo) {
+      const exemplo = termExample(termo);
+      return { text: exemplo ? `**${termo.name.replace(/\s*\(.*\)$/, "")} na prática**\n\n${exemplo}` : termMarkdown(termo), answered: true };
+    }
+  }
 
   const termoAnterior = anterior ? findTerms(anterior).at(-1)?.id ?? null : null;
   const faq = faqReply(last, termoAnterior);

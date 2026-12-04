@@ -56,10 +56,12 @@ export type Block =
   | { kind: "profile" }
   | { kind: "confirmProfile"; to: RiskProfile; from: RiskProfile | null }
   | { kind: "actions"; items: BotAction[] }
+  /** Alternativas numeradas que o robô oferece; tocar numa delas responde com o número. */
+  | { kind: "options"; items: { n: number; label: string; enviar?: string }[] }
   | { kind: "notice"; alert: BotAlert };
 
 export type Msg =
-  | { id: string; role: "user"; text: string }
+  | { id: string; role: "user"; text: string; /** O que vai ao servidor quando difere do texto mostrado (o número da opção tocada). */ enviado?: string }
   | { id: string; role: "bot"; blocks: Block[]; followups?: Intent[]; ai?: string; q?: string; rated?: "up" | "down" };
 
 export const FII_FALLBACK = [

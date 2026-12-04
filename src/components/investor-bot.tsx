@@ -22,6 +22,9 @@ import {
 export { EXPLAIN_GOAL_EVENT, EXPLAIN_GOAL_QUESTION } from "@/lib/bot-replies";
 import { detectIntent, keywordIntent, profileTarget, type Intent } from "@/lib/bot-intent";
 import { matchLocalPortfolio } from "@/lib/bot-local";
+import { ofertaDe, partirOpcoes, respostaDaOpcao } from "@/lib/bot-opcoes";
+import { perguntarAoServidor, type RespostaServidor, type TurnoChat } from "@/lib/bot-chat-client";
+import { msgToMarkdown } from "@/lib/bot-markdown";
 import { faqReply, ratesReply, type RatesLite } from "@/lib/bot-faq";
 import { askAbout, asksExample, findTerms, holdingsFor, termById, termExample, termMarkdown, type Term } from "@/lib/glossary";
 import { dayYieldReply, financeReply, missingPeriodReply, withPendingPeriod, yieldMemory, type DayYield } from "@/lib/genie/local-answer";
@@ -248,8 +251,9 @@ function ConfirmProfile({ to, from }: { to: RiskProfile; from: RiskProfile | nul
   );
 }
 
-function BlockView({ block, onPdf, onProfile, onAction, notice }: {
+function BlockView({ block, onPdf, onProfile, onAction, onOption, notice }: {
   block: Block;
+  onOption?: (o: { n: number; label: string; enviar?: string }) => void;
   onPdf: () => void;
   onProfile: (p: RiskProfile, prev: RiskProfile | null) => void;
   onAction: (a: BotAction) => void;
@@ -290,6 +294,23 @@ function BlockView({ block, onPdf, onProfile, onAction, notice }: {
               </button>
             );
           })}
+        </div>
+      );
+    case "options":
+      return (
+        <div role="group" aria-label="Alternativas" className="flex flex-col gap-1.5">
+          {block.items.map((o) => (
+            <button
+              key={o.n}
+              type="button"
+              disabled={!onOption}
+              onClick={() => onOption?.(o)}
+              className={cn("inline-flex min-h-11 w-full items-center gap-3 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-2 text-left text-sm font-medium text-white transition-colors hover:bg-white/[0.12] disabled:opacity-60", FOCUS)}
+            >
+              {o.n > 0 && <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white text-xs font-bold text-[#0D0D0D]" aria-hidden="true">{o.n}</span>}
+              <span className="min-w-0 flex-1 break-words leading-snug">{o.label}</span>
+            </button>
+          ))}
         </div>
       );
     case "md":
@@ -696,15 +717,50 @@ export function InvestorBot({
     sendFeedback(rated, m.q, m.ai ?? "");
   }
 
-  async function ask(userText: string, intent: Intent, change?: { to: RiskProfile; from: RiskProfile | null }) {
+  /**
+   * Conversa aberta: a mesma decisão de resposta dos apps nativos (/api/bot/chat), com perguntas de volta,
+   * respostas curtas, follow-ups e ofertas. Telas da carteira o site monta com os próprios blocos.
+   * Devolve null quando o servidor não responde ou não entende: aí valem as respostas locais.
+   */
+  async function conversaReply(userText: string, history: Msg[], enviado?: string): Promise<Msg | null> {
+    const turnos: TurnoChat[] = history.flatMap((m): TurnoChat[] => {
+      if (m.role === "user") return [{ role: "user", content: m.enviado ?? m.text }];
+      const texto = m.ai ?? msgToMarkdown(m);
+      return texto ? [{ role: "assistant", content: texto }] : [];
+    });
+    const r: RespostaServidor | null = await perguntarAoServidor([...turnos, { role: "user", content: enviado ?? userText }]);
+    if (!r || !r.answered) return null;
+    if (r.rota.startsWith("tela:") && r.intent) {
+      if (r.intent === "rebal") return rebalance();
+      if (r.intent === "avisos") return alertsReply(visibleAlerts, hiddenAlertIds.length);
+      if (r.intent === "aporte_prazo") return aporteDeadlineReply(r.fala ?? userText, botContext);
+      return replyFor(r.intent, botContext, await loadResearch());
+    }
+    const opcoes = partirOpcoes(r.reply);
+    const oferta = opcoes ? null : ofertaDe(r.reply);
+    const itens = opcoes?.opcoes ?? oferta;
+    const blocks: Block[] = [
+      { kind: "md", text: opcoes?.enunciado ?? r.reply },
+      ...(itens ? [{ kind: "options" as const, items: itens.map((o) => ({ n: o.n, label: o.rotulo, enviar: o.enviar })) }] : []),
+    ];
+    if (r.actions.length) blocks.push({ kind: "actions", items: r.actions });
+    const termo = r.rota === "local" ? findTerms(userText).at(-1) : undefined;
+    if (termo) lastTermRef.current = termo;
+    return { id: uid(), role: "bot", blocks, ai: r.reply, q: userText, followups: itens ? [] : ["visao", "rebal"] };
+  }
+
+  async function ask(userText: string, intent: Intent, change?: { to: RiskProfile; from: RiskProfile | null }, enviado?: string) {
     if (busy) return;
     const history = messages;
-    setMessages((prev) => [...prev, { id: uid(), role: "user", text: userText }]);
+    setMessages((prev) => [...prev, { id: uid(), role: "user", text: userText, ...(enviado ? { enviado } : {}) }]);
     setBusy(true);
     try {
       let reply: Msg;
       const alvo = change?.to ?? (intent === "transicao" ? profileTarget(userText) : null);
-      if (alvo) {
+      const conversa = !alvo && (intent === "help" || (intent === "meta" && /\bfalt/i.test(userText))) ? await conversaReply(userText, history, enviado) : null;
+      if (conversa) {
+        reply = conversa;
+      } else if (alvo) {
         reply = await transition(alvo, change?.from);
       } else if (intent === "rebal") {
         reply = await rebalance();
@@ -762,6 +818,10 @@ export function InvestorBot({
     window.addEventListener(EXPLAIN_GOAL_EVENT, onExplain);
     return () => window.removeEventListener(EXPLAIN_GOAL_EVENT, onExplain);
   }, []);
+
+  function pickOption(o: { n: number; label: string; enviar?: string }) {
+    void ask(o.label, "help", undefined, respostaDaOpcao({ n: o.n, rotulo: o.label, enviar: o.enviar }));
+  }
 
   function handleSend() {
     const text = input.trim();
@@ -918,6 +978,7 @@ export function InvestorBot({
                             onPdf={onGeneratePdf}
                             onProfile={(p, prev) => void ask(`Quero mudar para o perfil ${RISK_PROFILES[p].label.toLowerCase()}`, "transicao", { to: p, from: prev })}
                             onAction={runAction}
+                            onOption={m === lastBot && !busy ? pickOption : undefined}
                             notice={noticeHandlers}
                           />
                         </div>

@@ -13,6 +13,8 @@ import { findGroup, parseGenie, type GenieCommand, type ItemType } from "@/lib/g
 import { followUp, type GenieMemory } from "@/lib/genie/context";
 import { buildSearchQuery, looksLikeWebQuestion } from "@/lib/genie/chat";
 import { suggest } from "@/lib/genie/suggest";
+import { markdownParaTexto, ofertaDe, partirOpcoes, respostaDaOpcao } from "@/lib/bot-opcoes";
+import { perguntarAoServidor, type TurnoChat } from "@/lib/bot-chat-client";
 import { applyLearned, looksLikeRephrase, toTemplate, type LearnedPhrase } from "@/lib/genie/learn";
 import { answer, findItem, guessType, money, plain, termAnswer, type GenieAnswer, type PlanSnapshot } from "@/lib/genie/answer";
 import { asksExample, termById, termExample } from "@/lib/glossary";
@@ -205,6 +207,10 @@ export function PlanGenie(props: Props) {
   const learnedLoaded = useRef(false);
   /** Último pedido não entendido, para aprender se a próxima mensagem o reformular. */
   const missRef = useRef<{ text: string; at: number } | null>(null);
+  /** Conversa de investimentos em andamento com o robô do servidor (pergunta de volta ou oferta aberta); some quando outra coisa responde. */
+  const conversaRef = useRef<TurnoChat[] | null>(null);
+  /** O que vai ao servidor quando a pessoa toca num botão da conversa (o número da alternativa, "sim"). */
+  const botaoRef = useRef<Map<string, string>>(new Map());
 
   // Conversa e combinados salvos no navegador, por pessoa e mês; Desfazer e confirmações não sobrevivem à recarga.
   const storeKey = `muvo-genio:${userId}:${month}`;
@@ -227,6 +233,7 @@ export function PlanGenie(props: Props) {
   }, [msgs, session, pending, hydratedKey, storeKey]);
 
   function clearChat() {
+    conversaRef.current = null;
     setMsgs([]);
     setPending(null);
     setLast(null);
@@ -642,6 +649,28 @@ export function PlanGenie(props: Props) {
     return true;
   }
 
+  /**
+   * Conversa de investimentos (quero investir, quanto rende, cancelar…): a mesma decisão de resposta dos apps,
+   * pelo /api/bot/chat. Devolve false quando o servidor não respondeu, para o Gênio seguir como sempre.
+   */
+  async function viaServidor(text: string, base: TurnoChat[], aceita: (rota: string) => boolean = () => true): Promise<boolean> {
+    const fala = botaoRef.current.get(text) ?? text;
+    const r = await perguntarAoServidor([...base, { role: "user", content: fala }]);
+    if (!r || !r.answered || !aceita(r.rota)) return false;
+    conversaRef.current = [...base, { role: "user" as const, content: fala }, { role: "assistant" as const, content: r.reply }].slice(-10);
+    const partes = partirOpcoes(r.reply);
+    const botoes = partes?.opcoes ?? ofertaDe(r.reply) ?? [];
+    botaoRef.current = new Map();
+    const chips = botoes.map((o) => {
+      const rotulo = o.n > 0 ? `${o.n}. ${o.rotulo}` : o.rotulo;
+      botaoRef.current.set(rotulo, respostaDaOpcao(o));
+      return rotulo;
+    });
+    showAnswer({ title: "", text: markdownParaTexto(partes?.enunciado ?? r.reply), ...(chips.length ? { chips } : {}) });
+    if (!botoes.length) conversaRef.current = null;
+    return true;
+  }
+
   /** Pedido fora do que o Gênio sabe: registra a frase para ensinar depois e mostra exemplos. */
   function logMiss(text: string, fallback: string) {
     void fetch("/api/genie/miss", {
@@ -841,7 +870,9 @@ export function PlanGenie(props: Props) {
         }
         mem.current = { ...mem.current, lastTerm: cmd.ids[cmd.ids.length - 1] };
         return;
-      case "unknown": return looksLikeWebQuestion(text) ? searchWeb(text) : notUnderstood(text);
+      case "unknown":
+        if (await viaServidor(text, [])) return;
+        return looksLikeWebQuestion(text) ? searchWeb(text) : notUnderstood(text);
       default: {
         const a = answer(cmd, snapshot, cdiAnual);
         if (a) showAnswer(a);
@@ -870,6 +901,8 @@ export function PlanGenie(props: Props) {
     const text = withLast(raw ?? input);
     if (!text || busy) return;
     setInput("");
+    const emConversa = conversaRef.current;
+    conversaRef.current = null;
     push({ id: uid(), role: "user", text });
     setBusy(true);
     try {
@@ -905,6 +938,11 @@ export function PlanGenie(props: Props) {
           return await answerReal(openReal, "these");
         }
         if (/^(?:nao|n|so planejado|ainda nao|nao sao|planejado|nao so planejado)$/.test(n)) return await answerReal(openReal, "no");
+      }
+      if (emConversa && !pending && !openPick && !openReal) {
+        const tipo = parseGenie(text, groupNames, cdiAnual).kind;
+        const livre = tipo === "unknown" || tipo === "chat" || tipo === "help" || tipo === "term" || tipo === "calc";
+        if (await viaServidor(text, emConversa, (rota) => rota.startsWith("conversa:") || livre)) return;
       }
       const lastTerm = !pending && mem.current.lastTerm ? termById(mem.current.lastTerm) : undefined;
       if (lastTerm && asksExample(text)) {
@@ -1433,7 +1471,7 @@ function MessageView({
       const toneText = a.tone === "good" ? "text-green-600 dark:text-green-400" : a.tone === "bad" ? "text-destructive" : "";
       return (
         <div className="rounded-2xl border px-3.5 py-3">
-          <p className="text-xs text-muted-foreground">{a.title}</p>
+          {a.title && <p className="text-xs text-muted-foreground">{a.title}</p>}
           {a.value && (
             <p className={cn("mt-0.5 font-display font-black tabular-nums tracking-tight", a.text ? "text-lg leading-snug" : "text-2xl", toneText)}>{a.value}</p>
           )}
