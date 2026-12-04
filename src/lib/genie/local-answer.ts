@@ -1,7 +1,7 @@
 import { parseGenie, type GenieCommand } from "./parse";
 import { parseFinance, type FinanceCommand } from "./finance-parse";
 import { financeAnswer } from "./finance-answer";
-import { normalize } from "./calc";
+import { normalize, NUMBER_RE, parseNumber } from "./calc";
 import { answer, type GenieAnswer, type PlanSnapshot } from "./answer";
 import { chatTopic } from "./chat";
 import { findTerms } from "@/lib/glossary";
@@ -23,6 +23,12 @@ export function financeReply(text: string, cdi: number): GenieAnswer | null {
  * Aplicação por dias ("4 dias de 4000 a 100% do CDI"). Usa o parser financeiro direto, sem o glossário,
  * para que um termo como CDI não responda no lugar da conta.
  */
+/** Tipo da conta que o Gênio reconhece na frase (ex.: "netYield", "freedom"), sem montar a resposta. */
+export function financeKind(text: string, cdi: number): GenieCommand["kind"] | null {
+  const kind = parseGenie(text, [], cdi).kind;
+  return FINANCE.includes(kind) ? kind : null;
+}
+
 export type DayYield = Extract<FinanceCommand, { kind: "dayYield" }>;
 
 /**
@@ -89,6 +95,17 @@ function followUpDays(t: string, prev?: DayYield | null): DayYield | null {
     const pct = Number(pctOnly[1].replace(",", "."));
     if (pct > 0 && pct <= 400 && prev.rateYear === null) return { ...prev, pct };
   }
+  const trocaProduto = t.match(new RegExp(String.raw`^(?:e |mas |entao )?(?:se (?:for|fosse|eu (?:colocasse|aplicasse|investisse))\s+)?(?:no|na|em|com|de|num|numa|pelo|pela)?\s*(?:o |a )?(cdb|lci|lca|rdb|tesouro(?: selic)?|poupanca)(?:\s+(?:de|a)\s*(\d+(?:[.,]\d+)?)\s*%(?:\s*do\s*cdi)?)?$`));
+  if (trocaProduto) {
+    const p = trocaProduto[1].startsWith("tesouro") ? "tesouro" : (trocaProduto[1] as DayYield["product"]);
+    const pct = trocaProduto[2] ? Number(trocaProduto[2].replace(",", ".")) : p === prev.product ? prev.pct : p === "tesouro" || p === "poupanca" ? null : 100;
+    return { ...prev, product: p, pct: p === "tesouro" || p === "poupanca" ? null : pct, rateYear: p === prev.product ? prev.rateYear : null };
+  }
+  const soValor = t.match(new RegExp(String.raw`^(?:e |mas |entao )?(?:se (?:for|fosse|eu (?:colocasse|colocar|aplicasse|aplicar|investisse|investir|depositasse))|com|de|em|se fosse de|so)?\s*(${NUMBER_RE})(?![\d.,])(?:\s*reais)?$`));
+  if (soValor) {
+    const amount = parseNumber(soValor[1]);
+    if (amount && amount >= 10) return { ...prev, amount, mil: false };
+  }
   const m = t.match(/\b(\d+)\s*(dias?|semanas?|meses|mes|anos?)(\s+uteis)?\b/);
   if (!m) return null;
   const restDigits = t.replace(m[0], " ").replace(/\d+\s*%/g, " ");
@@ -111,4 +128,18 @@ function followUpDays(t: string, prev?: DayYield | null): DayYield | null {
 /** O assistente de investimentos já responde sozinho: conversa curta, termo do glossário ou conta pronta. */
 export function investorAnswersLocally(text: string): boolean {
   return !!chatTopic(text) || findTerms(text).length > 0 || !!financeReply(text, 0.1);
+}
+
+/**
+ * Última aplicação da conversa, refeita pelas perguntas de rendimento e pelos ajustes que vieram depois
+ * ("e se for 2000?", "e no Tesouro?", "e em 1 ano?"): cada ajuste parte do resultado do anterior.
+ * Olha só as últimas mensagens, para um "e na poupança?" solto não puxar uma conta antiga.
+ */
+export function yieldHistory(userMessages: string[], cdi: number, window = 5): DayYield | null {
+  let st: DayYield | null = null;
+  for (const u of userMessages.slice(-window)) {
+    const r = dayYieldReply(u, cdi, st);
+    st = r?.cmd ?? yieldMemory(u) ?? st;
+  }
+  return st;
 }

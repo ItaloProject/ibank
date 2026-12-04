@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import { consumeDailyQuota, recordBotFeedback } from "@/lib/bot-schema";
 import { feedbackText, looksUnanswered } from "@/lib/bot-feedback";
-import { detectIntent, keywordIntent, type Intent } from "@/lib/bot-intent";
 import { msgToMarkdown } from "@/lib/bot-markdown";
 import { requireBotUser } from "@/lib/server/bot-auth";
-import { localBotReply, type LocalMessage } from "@/lib/server/bot-local";
-import { botContextFromSnapshot, localPortfolioHit, PORTFOLIO_INTENTS, portfolioReply, SOBRE_CARTEIRA } from "@/lib/server/bot-portfolio";
+import { responderChat } from "@/lib/server/bot-chat-core";
+import type { LocalMessage } from "@/lib/server/bot-local";
+import { botContextFromSnapshot, portfolioReply } from "@/lib/server/bot-portfolio";
 import { getCachedSnapshot } from "@/lib/server/portfolio-snapshot";
 import { fetchMarketRates } from "@/lib/market-research";
-import { FALLBACK_CDI } from "@/lib/investment-rates";
 import type { BotAction } from "@/lib/plan-view";
 import { limitar } from "@/lib/rate-limit";
 
@@ -19,10 +18,6 @@ const DAILY_LIMIT = 60;
 const MAX_TURNS = 12;
 /** Os números da carteira vêm do banco: aceita no máximo alguns segundos de cache, para a meta e o saldo recém-editados aparecerem. */
 const SNAPSHOT_MAX_AGE_MS = 10_000;
-
-function norm(raw: string): string {
-  return raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-}
 
 function parseMessages(body: unknown): LocalMessage[] | null {
   const raw = (body as { messages?: unknown })?.messages;
@@ -63,38 +58,12 @@ export async function POST(request: Request) {
   const userId0 = auth.userId;
 
   try {
-    const last = pergunta0;
-    const intent = detectIntent(last);
-
-    // Pedido direto de uma tela da carteira: a resposta traz os números da pessoa.
-    if (PORTFOLIO_INTENTS.includes(intent)) {
-      const s = await getCachedSnapshot(auth.userId, SNAPSHOT_MAX_AGE_MS);
-      return ok(msgToMarkdown(await portfolioReply(intent, s, last)), true);
-    }
-
-    // Pergunta aberta sobre a carteira: o mesmo atalho de números que o site usa antes das respostas gerais.
-    if (intent === "help" && SOBRE_CARTEIRA.test(norm(last))) {
-      const s = await getCachedSnapshot(auth.userId, SNAPSHOT_MAX_AGE_MS);
-      const hit = localPortfolioHit(last, botContextFromSnapshot(s));
-      if (hit?.kind === "text") return ok(hit.text, true, hit.actions);
-      if (hit?.kind === "intent" && PORTFOLIO_INTENTS.includes(hit.intent)) {
-        return ok(msgToMarkdown(await portfolioReply(hit.intent, s, last)), true);
-      }
-    }
-
-    const rates = await fetchMarketRates().catch(() => null);
-    const cdi = rates?.cdiAnual ?? FALLBACK_CDI;
-    const local = await localBotReply(messages, cdi, rates);
-    if (local.answered) return ok(local.text, true);
-
-    // Último recurso: palavra-chave de uma tela da carteira.
-    const kw: Intent | null = keywordIntent(last);
-    if (kw && PORTFOLIO_INTENTS.includes(kw)) {
-      const s = await getCachedSnapshot(auth.userId, SNAPSHOT_MAX_AGE_MS);
-      return ok(msgToMarkdown(await portfolioReply(kw, s, last)), true);
-    }
-
-    return ok(local.text, false);
+    const r = await responderChat(messages, {
+      rates: () => fetchMarketRates().catch(() => null),
+      ctx: async () => botContextFromSnapshot(await getCachedSnapshot(auth.userId, SNAPSHOT_MAX_AGE_MS)),
+      tela: async (intent, fala) => msgToMarkdown(await portfolioReply(intent, await getCachedSnapshot(auth.userId, SNAPSHOT_MAX_AGE_MS), fala)),
+    });
+    return ok(r.text, r.answered, r.actions);
   } catch (err) {
     console.error("[POST /api/bot/chat]", err);
     return NextResponse.json({ error: "O assistente está indisponível agora. Tente de novo em instantes." }, { status: 502 });

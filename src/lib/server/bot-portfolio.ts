@@ -3,7 +3,8 @@
  * de resposta do site (investor-bot), montados a partir do snapshot da pessoa.
  */
 import type { Intent } from "@/lib/bot-intent";
-import { matchLocalPortfolio, type LocalHit } from "@/lib/bot-local";
+import { matchLocalPortfolio, type LocalHit, type LocalOferta } from "@/lib/bot-local";
+import { OFERTA } from "@/lib/server/bot-conversa";
 import { alertsReply, aporteDeadlineReply, goalExplainReply, rebalReply, replyFor, type BotPortfolioContext, type Msg } from "@/lib/bot-replies";
 import { buildMarketResearch } from "@/lib/market-research";
 import { computeMonthlyPassiveIncome } from "@/lib/passive-income";
@@ -101,9 +102,23 @@ export async function portfolioReply(intent: Intent, s: UserSnapshot, text: stri
   return replyFor(intent, ctx, research);
 }
 
-/** Pergunta que o site responde com os números (matchLocalPortfolio), sem chamar nada externo. */
+function ofertaTexto(o: LocalOferta): string {
+  switch (o.tipo) {
+    case "estimarParado": return o.valor ? OFERTA.estimarParado(o.valor) : OFERTA.estimarSemValor;
+    case "rebalancear": return OFERTA.rebalancear;
+    case "diferenca": return OFERTA.diferenca(o.a, o.b);
+    case "fontesRenda": return OFERTA.fontesRenda;
+  }
+}
+
+const PEDE_DETALHE = /\b(?:detalh\w*|cada (?:parte|fonte|uma)|de onde (?:vem|vem)|fontes?|lista\w*)\b/;
+
+/**
+ * Pergunta que o site responde com os números (matchLocalPortfolio), sem chamar nada externo.
+ * No servidor a resposta vem direta e curta quando a pergunta é simples, e fecha com uma próxima ação em forma de pergunta.
+ */
 export function localPortfolioHit(text: string, ctx: BotPortfolioContext): LocalHit | null {
-  return matchLocalPortfolio(text, {
+  const hit = matchLocalPortfolio(text, {
     grandTotal: ctx.grandTotal,
     totalRendaMensal: ctx.totalRendaMensal,
     incomeGoal: ctx.incomeGoal,
@@ -113,6 +128,11 @@ export function localPortfolioHit(text: string, ctx: BotPortfolioContext): Local
     bolsaResultado: ctx.bolsaResultado ?? null,
     hasEmergenciaCaixinha: Boolean(ctx.hasEmergenciaCaixinha),
   });
+  if (hit?.kind !== "text") return hit;
+  const detalhe = PEDE_DETALHE.test(text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+  const corpo = hit.resumo && !detalhe ? hit.resumo : hit.text;
+  const oferta = hit.oferta && !(detalhe && hit.oferta.tipo === "fontesRenda") ? ofertaTexto(hit.oferta) : null;
+  return { ...hit, text: oferta ? `${corpo}\n\n${oferta}` : corpo };
 }
 
 /** Pergunta que pode falar da carteira da pessoa: só nesses casos o servidor carrega o snapshot. */

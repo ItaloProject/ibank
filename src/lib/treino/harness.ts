@@ -16,8 +16,8 @@ import { followUp, type GenieMemory } from "@/lib/genie/context";
 import { parseGenie, type GenieCommand } from "@/lib/genie/parse";
 import { normalize } from "@/lib/genie/calc";
 import { buildRebalancePlan } from "@/lib/rebalance";
-import { localBotReply } from "@/lib/server/bot-local";
-import { botContextFromSnapshot, localPortfolioHit, PORTFOLIO_INTENTS, SOBRE_CARTEIRA } from "@/lib/server/bot-portfolio";
+import { responderChat } from "@/lib/server/bot-chat-core";
+import { botContextFromSnapshot } from "@/lib/server/bot-portfolio";
 import type { UserSnapshot } from "@/lib/server/portfolio-snapshot";
 
 export const CDI_TREINO = 14.65;
@@ -213,46 +213,28 @@ export { normalize };
 export type TurnoServidor = Turno & { acoes: string[] };
 
 /**
- * Conversa pela rota /api/bot/chat, que o app Android e o iOS usam: mesma ordem de decisão da rota
- * (intenção, números da carteira, respostas locais), sem rede nem banco. Telas inteiras da carteira
- * (visão, rebalanceamento) aparecem só como "[tela: …]", porque dependem do snapshot real.
+ * Conversa pela rota /api/bot/chat, que o app Android e o iOS usam: roda a mesma decisão de resposta da rota
+ * (`responderChat`), sem rede nem banco. Telas inteiras da carteira (rebalanceamento, meta) aparecem só como
+ * "[tela: …]", porque dependem do snapshot real; com `snapshot`, a visão da carteira sai montada de verdade.
  */
 export class SessaoServidor {
   private historico: { role: "user" | "assistant"; content: string }[] = [];
 
-  /** `snapshot`: carteira real do banco (fixture); a visão da carteira sai montada de verdade, como na rota. */
   constructor(private ctx: BotPortfolioContext = CARTEIRA_TREINO, private rates: RatesLite = TAXAS_TREINO, private snapshot: UserSnapshot | null = null) {}
 
   async falar(fala: string): Promise<TurnoServidor> {
     this.historico.push({ role: "user", content: fala });
-    const intent = detectIntent(fala);
-    let bot = "";
-    let rota = "";
-    let acoes: string[] = [];
-    if (PORTFOLIO_INTENTS.includes(intent)) {
-      bot = this.snapshot && intent === "visao" ? msgToMarkdown(replyFor("visao", botContextFromSnapshot(this.snapshot), null)) : `[tela: ${intent}]`;
-      rota = `tela:${intent}`;
-    } else {
-      const hit = intent === "help" && SOBRE_CARTEIRA.test(normText(fala)) ? localPortfolioHit(fala, this.ctx) : null;
-      if (hit?.kind === "text") {
-        bot = hit.text;
-        rota = "carteira";
-        acoes = (hit.actions ?? []).map((a) => (a.kind === "vender" ? `vender:${a.ticker}` : a.kind));
-      } else if (hit?.kind === "intent" && PORTFOLIO_INTENTS.includes(hit.intent)) {
-        bot = `[tela: ${hit.intent}]`;
-        rota = `tela:${hit.intent}`;
-      } else {
-        const local = await localBotReply(this.historico, this.rates.cdiAnual, this.rates);
-        bot = local.text;
-        rota = local.answered ? "local" : "sem_resposta";
-      }
-    }
-    this.historico.push({ role: "assistant", content: bot });
-    return { fala, bot, rota, acoes };
+    const ctx = this.snapshot ? botContextFromSnapshot(this.snapshot) : this.ctx;
+    const r = await responderChat(this.historico, {
+      rates: async () => this.rates,
+      ctx: async () => ctx,
+      tela: async (intent) => (this.snapshot && intent === "visao" ? msgToMarkdown(replyFor("visao", ctx, null)) : `[tela: ${intent}]`),
+    });
+    const acoes = r.actions.map((a) => (a.kind === "vender" ? `vender:${a.ticker}` : a.kind));
+    this.historico.push({ role: "assistant", content: r.text });
+    return { fala, bot: r.text, rota: r.rota, acoes };
   }
 }
-
-const normText = (raw: string) => raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
 /** Snapshot mínimo da carteira de uma pessoa (sem banco), para testar a visão montada no servidor. */
 export function snapshotTreino(over: Partial<UserSnapshot> = {}): UserSnapshot {

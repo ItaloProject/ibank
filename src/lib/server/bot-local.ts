@@ -1,5 +1,6 @@
 import { findTerms, termMarkdown } from "@/lib/glossary";
-import { dayYieldReply, financeReply, missingPeriodReply, withPendingPeriod, yieldMemory } from "@/lib/genie/local-answer";
+import { dayYieldReply, financeKind, financeReply, missingPeriodReply, withPendingPeriod, yieldHistory } from "@/lib/genie/local-answer";
+import { OFERTA } from "@/lib/server/bot-conversa";
 import { answerMarkdown } from "@/lib/genie/answer";
 import { chatTopic, investorChatText, looksLikeWebQuestion } from "@/lib/genie/chat";
 import { faqReply, ratesReply, type RatesLite } from "@/lib/bot-faq";
@@ -51,7 +52,7 @@ export async function localBotReply(messages: LocalMessage[], cdi: number, rates
   const pendente = anterior && missingPeriodReply(anterior) ? anterior : null;
   const full = withPendingPeriod(pendente, last);
   // Só um prazo ("e em 30 dias?") herda a aplicação da pergunta anterior.
-  const diaAnterior = anterior ? yieldMemory(anterior) : null;
+  const diaAnterior = yieldHistory(messages.slice(0, -1).filter((m) => m.role === "user").map((m) => m.content), cdi);
 
   const topic = chatTopic(last);
   if (topic) return { text: investorChatText(topic), answered: true };
@@ -66,13 +67,17 @@ export async function localBotReply(messages: LocalMessage[], cdi: number, rates
   if (taxas) return { text: taxas, answered: true };
 
   const byDays = dayYieldReply(full, cdi, diaAnterior);
-  if (byDays) return { text: answerMarkdown(byDays.answer), answered: true };
+  if (byDays) return { text: `${answerMarkdown(byDays.answer)}\n\n${OFERTA.comparar}`, answered: true };
 
   const terms = findTerms(last);
   if (terms.length) return { text: terms.map(termMarkdown).join("\n\n"), answered: true };
 
   const calc = financeReply(full, cdi) ?? missingPeriodReply(full);
-  if (calc) return { text: answerMarkdown(calc), answered: true };
+  if (calc) {
+    const kind = financeKind(full, cdi);
+    const oferta = kind === "netYield" ? OFERTA.comparar : kind === "freedom" && calc.raw ? OFERTA.aportar(calc.raw) : null;
+    return { text: oferta ? `${answerMarkdown(calc)}\n\n${oferta}` : answerMarkdown(calc), answered: true };
+  }
 
   if (looksLikeWebQuestion(last) && !PESSOAL.test(last)) {
     const known = await recall(last).catch(() => null);

@@ -24,9 +24,24 @@ export type LocalPortfolio = {
   hasEmergenciaCaixinha?: boolean;
 };
 
+/** Próxima ação que o assistente oferece depois da resposta, sempre como pergunta (só o servidor a escreve). */
+export type LocalOferta =
+  | { tipo: "estimarParado"; valor: number | null }
+  | { tipo: "rebalancear" }
+  | { tipo: "diferenca"; a: string; b: string }
+  | { tipo: "fontesRenda" };
+
 export type LocalHit =
   | { kind: "intent"; intent: "visao" | "rebal" | "meta" | "avisos" | "fiis" | "whatsapp" | "perfil" | "pdf" }
-  | { kind: "text"; text: string; followups?: Array<"visao" | "rebal" | "meta" | "avisos" | "fiis">; actions?: BotAction[] };
+  | {
+      kind: "text";
+      text: string;
+      followups?: Array<"visao" | "rebal" | "meta" | "avisos" | "fiis">;
+      actions?: BotAction[];
+      /** Versão curta para responder direto primeiro; o `text` completo vem quando a pessoa pede o detalhe. */
+      resumo?: string;
+      oferta?: LocalOferta;
+    };
 
 function norm(raw: string): string {
   return raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
@@ -60,7 +75,7 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
         `O resultado em bolsa está **${sinal}: ${brl(ctx.bolsaResultado)}**` +
         (totalBolsa > 0 ? ` sobre ${brl(totalBolsa)} em posições.` : ".") +
         " Queda no preço não realiza prejuízo enquanto você não vende. Vale olhar o plano de rebalanceamento antes de decidir.";
-      return { kind: "text", text, followups: ["rebal", "avisos", "visao"] };
+      return { kind: "text", text, followups: ["rebal", "avisos", "visao"], oferta: { tipo: "rebalancear" } };
     }
     return { kind: "intent", intent: "visao" };
   }
@@ -108,6 +123,7 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
         (outros > 0 ? `- **Outros e saldo em conta**: ${brl(outros)} (${pct(outros)})\n` : "") +
         `${concentracao(t, rf, totalBolsa, outros, ctx.grandTotal)}\nPara saber se está na proporção certa para o seu perfil, veja o rebalanceamento.`,
       followups: ["rebal", "visao"],
+      oferta: { tipo: "rebalancear" },
     };
   }
 
@@ -167,7 +183,12 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
     const text = linhas.length
       ? `Renda passiva estimada: **${brl(ctx.totalRendaMensal)}** por mês.\n\n${linhas.join("\n")}`
       : "Ainda não identifiquei fontes de renda passiva na carteira.";
-    return { kind: "text", text, followups: ["meta", "visao"] };
+    const maior = [...ctx.sources].filter((x) => x.rendaMensal > 0).sort((a, b) => b.rendaMensal - a.rendaMensal)[0];
+    const resumo =
+      linhas.length > 1
+        ? `Você recebe cerca de **${brl(ctx.totalRendaMensal)} por mês** de renda passiva${maior ? `; a maior fonte é **${maior.nome}** (${brl(maior.rendaMensal)})` : ""}.`
+        : undefined;
+    return { kind: "text", text, followups: ["meta", "visao"], resumo, oferta: resumo ? { tipo: "fontesRenda" } : undefined };
   }
 
   if (/patrimon|total (da|da minha)? carteira|meu total|quanto esta (a|a minha) carteira|^quanto (eu )?tenho( no total| ao todo| investido| investido no total)?\??$/.test(t)) {
@@ -229,6 +250,7 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
         `${reservaAdviceText(Boolean(ctx.hasEmergenciaCaixinha))}\n\n` +
         "Monte aos poucos: separe um valor fixo todo mês assim que o salário cair, antes de gastar. Só depois de completar a reserva vale aumentar o risco com bolsa ou FIIs.",
       followups: ["visao", "rebal"],
+      oferta: { tipo: "diferenca", a: "Tesouro Selic", b: "CDB" },
     };
   }
 
@@ -425,5 +447,6 @@ export function matchDinheiroParado(t: string, original: string, hasEmergenciaCa
     text:
       `${quanto}\n\n${reserva}\n2. **Dívida cara**, se houver (cartão rotativo, cheque especial): quitar rende mais que qualquer investimento.\n3. **O que passar disso** vai para onde o seu perfil manda: veja o rebalanceamento para saber quanto em renda fixa, FIIs e ações.\n\nNão dá para prometer retorno, mas essa ordem protege você antes de buscar rendimento.`,
     followups: ["rebal", "visao"],
+    oferta: { tipo: "estimarParado", valor: parados },
   };
 }
