@@ -17,6 +17,7 @@ import { buildRebalancePlan, isRiskProfile, type Holding, type RebalancePlan, ty
 import { accountBalance, computeStockPositions, detectAssetType } from "@/lib/stock-utils";
 import { categorizeAccount, isCashAccountName, type AccountGroupId } from "@/lib/account-groups";
 import { buildAlerts, type BotAlert } from "@/lib/alerts";
+import { createSnapshotCache } from "@/lib/server/snapshot-cache";
 import { projectGoal, type GoalProjection } from "@/lib/goal-projection";
 import type { Investment, InvestmentAccount, StockTrade } from "@/types/database";
 
@@ -184,21 +185,19 @@ function recentMovements(accounts: InvestmentAccount[], investments: Investment[
     .map(({ data, descricao, valor }) => ({ data, descricao, valor }));
 }
 
-const cache = new Map<string, { at: number; snap: Promise<UserSnapshot> }>();
 const CACHE_MS = 5 * 60 * 1000;
+const cache = createSnapshotCache<UserSnapshot>((userId) => loadUserSnapshot(userId), CACHE_MS);
 
-/** Snapshot reaproveitado por alguns minutos (várias perguntas seguidas ao bot). */
-export function getCachedSnapshot(userId: string, fresh = false): Promise<UserSnapshot> {
-  const hit = cache.get(userId);
-  if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.snap;
-  const snap = loadUserSnapshot(userId);
-  cache.set(userId, { at: Date.now(), snap });
-  snap.catch(() => cache.delete(userId));
-  return snap;
+/**
+ * Snapshot reaproveitado por alguns minutos (relatórios, alertas). `fresh = true` recarrega sempre;
+ * um número em ms aceita só um snapshot mais novo que isso (o chat usa segundos).
+ */
+export function getCachedSnapshot(userId: string, fresh: boolean | number = false): Promise<UserSnapshot> {
+  return cache.get(userId, fresh === true ? 0 : fresh === false ? CACHE_MS : fresh);
 }
 
 export function invalidateSnapshot(userId: string) {
-  cache.delete(userId);
+  cache.invalidate(userId);
 }
 
 export async function loadUserSnapshot(userId: string): Promise<UserSnapshot> {

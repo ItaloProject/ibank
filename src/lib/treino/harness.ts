@@ -15,8 +15,10 @@ import { chatTopic, investorChatText, looksLikeWebQuestion } from "@/lib/genie/c
 import { followUp, type GenieMemory } from "@/lib/genie/context";
 import { parseGenie, type GenieCommand } from "@/lib/genie/parse";
 import { normalize } from "@/lib/genie/calc";
+import { buildRebalancePlan } from "@/lib/rebalance";
 import { localBotReply } from "@/lib/server/bot-local";
-import { localPortfolioHit, PORTFOLIO_INTENTS, SOBRE_CARTEIRA } from "@/lib/server/bot-portfolio";
+import { botContextFromSnapshot, localPortfolioHit, PORTFOLIO_INTENTS, SOBRE_CARTEIRA } from "@/lib/server/bot-portfolio";
+import type { UserSnapshot } from "@/lib/server/portfolio-snapshot";
 
 export const CDI_TREINO = 14.65;
 export const TAXAS_TREINO: RatesLite = { selicAnual: 14.75, cdiAnual: 14.65, ipca12m: 4.4 };
@@ -218,7 +220,8 @@ export type TurnoServidor = Turno & { acoes: string[] };
 export class SessaoServidor {
   private historico: { role: "user" | "assistant"; content: string }[] = [];
 
-  constructor(private ctx: BotPortfolioContext = CARTEIRA_TREINO, private rates: RatesLite = TAXAS_TREINO) {}
+  /** `snapshot`: carteira real do banco (fixture); a visão da carteira sai montada de verdade, como na rota. */
+  constructor(private ctx: BotPortfolioContext = CARTEIRA_TREINO, private rates: RatesLite = TAXAS_TREINO, private snapshot: UserSnapshot | null = null) {}
 
   async falar(fala: string): Promise<TurnoServidor> {
     this.historico.push({ role: "user", content: fala });
@@ -227,7 +230,7 @@ export class SessaoServidor {
     let rota = "";
     let acoes: string[] = [];
     if (PORTFOLIO_INTENTS.includes(intent)) {
-      bot = `[tela: ${intent}]`;
+      bot = this.snapshot && intent === "visao" ? msgToMarkdown(replyFor("visao", botContextFromSnapshot(this.snapshot), null)) : `[tela: ${intent}]`;
       rota = `tela:${intent}`;
     } else {
       const hit = intent === "help" && SOBRE_CARTEIRA.test(normText(fala)) ? localPortfolioHit(fala, this.ctx) : null;
@@ -250,3 +253,38 @@ export class SessaoServidor {
 }
 
 const normText = (raw: string) => raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+/** Snapshot mínimo da carteira de uma pessoa (sem banco), para testar a visão montada no servidor. */
+export function snapshotTreino(over: Partial<UserSnapshot> = {}): UserSnapshot {
+  const plan = buildRebalancePlan({ rows: [], profile: "moderado", aporte: 1000, gastoMensal: null });
+  return {
+    userId: "treino",
+    nome: "Treino",
+    profile: "moderado",
+    profileDefinido: true,
+    metaRenda: null,
+    aporte: 1000,
+    aporteOrigem: "padrao",
+    gastoMensal: null,
+    portfolio: null,
+    plan,
+    holdings: [],
+    turbos: [],
+    accounts: [
+      { nome: "Conta corrente", instituicao: "Banco", grupo: "saldo", saldo: 14000, turbo: null, taxa: null },
+      { nome: "Tesouro Selic", instituicao: "Tesouro", grupo: "tesouro", saldo: 7406.41, turbo: null, taxa: null },
+    ],
+    saldoEmConta: 14000,
+    stocks: [],
+    movements: [],
+    alerts: [],
+    proventos: [],
+    raw: { accounts: [], investments: [], trades: [], proventos: [] },
+    history: [],
+    goal: null,
+    rates: { selicAnual: 14.75, cdiAnual: 14.65, ipca12m: 4.4, updatedAt: "2026-12-04", source: "fallback" },
+    curve: { selic: [14.75], cdi: [14.65], ipca: [4.4], source: "neutro" },
+    geradoEm: "2026-12-04T12:00:00.000Z",
+    ...over,
+  } as UserSnapshot;
+}

@@ -17,6 +17,8 @@ export const maxDuration = 60;
 
 const DAILY_LIMIT = 60;
 const MAX_TURNS = 12;
+/** Os números da carteira vêm do banco: aceita no máximo alguns segundos de cache, para a meta e o saldo recém-editados aparecerem. */
+const SNAPSHOT_MAX_AGE_MS = 10_000;
 
 function norm(raw: string): string {
   return raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -66,13 +68,13 @@ export async function POST(request: Request) {
 
     // Pedido direto de uma tela da carteira: a resposta traz os números da pessoa.
     if (PORTFOLIO_INTENTS.includes(intent)) {
-      const s = await getCachedSnapshot(auth.userId);
+      const s = await getCachedSnapshot(auth.userId, SNAPSHOT_MAX_AGE_MS);
       return ok(msgToMarkdown(await portfolioReply(intent, s, last)), true);
     }
 
     // Pergunta aberta sobre a carteira: o mesmo atalho de números que o site usa antes das respostas gerais.
     if (intent === "help" && SOBRE_CARTEIRA.test(norm(last))) {
-      const s = await getCachedSnapshot(auth.userId);
+      const s = await getCachedSnapshot(auth.userId, SNAPSHOT_MAX_AGE_MS);
       const hit = localPortfolioHit(last, botContextFromSnapshot(s));
       if (hit?.kind === "text") return ok(hit.text, true, hit.actions);
       if (hit?.kind === "intent" && PORTFOLIO_INTENTS.includes(hit.intent)) {
@@ -88,7 +90,7 @@ export async function POST(request: Request) {
     // Último recurso: palavra-chave de uma tela da carteira.
     const kw: Intent | null = keywordIntent(last);
     if (kw && PORTFOLIO_INTENTS.includes(kw)) {
-      const s = await getCachedSnapshot(auth.userId);
+      const s = await getCachedSnapshot(auth.userId, SNAPSHOT_MAX_AGE_MS);
       return ok(msgToMarkdown(await portfolioReply(kw, s, last)), true);
     }
 

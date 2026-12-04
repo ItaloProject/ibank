@@ -35,6 +35,8 @@ export type BotPortfolioContext = {
   bolsaResultado?: number | null;
   /** Só mencionar caixinha Emergência se o usuário já tiver criado uma. */
   hasEmergenciaCaixinha?: boolean;
+  /** O servidor não tem carteira para analisar: a nota fica indisponível em vez de "calculando". */
+  semBase?: boolean;
 };
 
 /* ── Modelo da conversa ─────────────────────────────────────────── */
@@ -380,12 +382,14 @@ export function replyFor(intent: Intent, ctx: BotPortfolioContext, research?: Ma
         kind: "stats",
         items: [
           ctx.score === null
-            ? { label: "Nota da carteira", value: "…", hint: "calculando" }
-            : { label: "Nota da carteira", value: String(ctx.score), hint: "de 100", tone: ctx.score >= 70 ? "pos" : ctx.score >= 45 ? "warn" : "neg" },
+            ? ctx.semBase
+              ? { label: "Nota da carteira", value: "—", hint: "sem dados para calcular" }
+              : { label: "Nota da carteira", value: "…", hint: "calculando" }
+            : { label: "Nota da carteira", value: String(ctx.score), hint: ctx.score < 45 ? "de 100 · veja o que pesa abaixo" : "de 100", tone: ctx.score >= 70 ? "pos" : ctx.score >= 45 ? "warn" : "neg" },
           { label: "Patrimônio", value: formatCurrency(ctx.grandTotal) },
           { label: "Renda passiva", value: formatCurrency(ctx.totalRendaMensal), hint: "por mês" },
           ctx.incomeGoal > 0
-            ? { label: "Falta para a meta", value: formatCurrency(gap), hint: `meta ${formatCurrency(ctx.incomeGoal)}`, tone: gap === 0 ? "pos" : undefined }
+            ? { label: gap === 0 ? "Meta de renda" : "Falta para a meta", value: gap === 0 ? "Atingida" : formatCurrency(gap), hint: `meta ${formatCurrency(ctx.incomeGoal)}`, tone: gap === 0 ? "pos" : undefined }
             : { label: "Reserva", value: ctx.emerTotal === null ? "…" : formatCurrency(ctx.emerTotal), hint: "emergência" },
         ],
       },

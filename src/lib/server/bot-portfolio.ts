@@ -86,6 +86,7 @@ export function botContextFromSnapshot(s: UserSnapshot): BotPortfolioContext {
     holdings: s.stocks.map((p) => ({ ticker: p.ticker, kind: p.tipo, value: p.valorAtual })),
     bolsaResultado: s.stocks.reduce((t, p) => t + p.resultado, 0),
     hasEmergenciaCaixinha: s.accounts.some((a) => a.grupo === "emergencia"),
+    semBase: !plan,
   };
 }
 

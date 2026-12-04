@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUserId } from "@/lib/auth";
 import sql from "@/lib/db";
+import { invalidateSnapshot } from "@/lib/server/portfolio-snapshot";
 
 export async function GET() {
   const auth = await requireUserId();
@@ -30,6 +31,7 @@ export async function POST(request: Request) {
       goal_monthly_contribution = CASE WHEN ${has("goal_monthly_contribution")} THEN ${body.goal_monthly_contribution ?? null} ELSE goal_monthly_contribution END
     WHERE user_id = ${userId}
   `;
+  invalidateSnapshot(userId);
 
   return NextResponse.json({ ok: true });
 }

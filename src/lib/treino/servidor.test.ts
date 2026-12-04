@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { SessaoInvestidor, SessaoServidor } from "./harness";
+import { CARTEIRA_TREINO, SessaoInvestidor, SessaoServidor, snapshotTreino, TAXAS_TREINO } from "./harness";
+import { replyFor } from "@/lib/bot-replies";
+import { msgToMarkdown } from "@/lib/bot-markdown";
+import { planScore } from "@/lib/plan-view";
+import { botContextFromSnapshot } from "@/lib/server/bot-portfolio";
 
 /** Falas do roteiro de teste no celular (app nativo, rota /api/bot/chat): cada uma falhou em produção uma vez. */
 describe("rota do app nativo (/api/bot/chat)", () => {
@@ -148,5 +152,61 @@ describe("mesmas falas no site e no PWA", () => {
   it("venda de ticker da carteira traz o botão", () => {
     const t = new SessaoInvestidor().falar("vende minha ITUB4");
     expect(t.bot).toMatch(/não executo a venda/);
+  });
+});
+
+describe("visão da carteira montada no servidor", () => {
+  const visao = async (snap: ReturnType<typeof snapshotTreino>) =>
+    (await new SessaoServidor(CARTEIRA_TREINO, TAXAS_TREINO, snap).falar("visão da carteira")).bot;
+
+  it("mostra a meta de renda cadastrada, não um valor fixo, e o que falta de verdade", async () => {
+    const bot = await visao(snapshotTreino({ metaRenda: 2000 }));
+    expect(bot).toMatch(/Falta para a meta: \*\*R\$\s2\.000,00\*\* \(meta R\$\s2\.000,00\)/);
+    expect(bot).not.toMatch(/meta R\$\s200,00\)/);
+  });
+
+  it("sem meta cadastrada não inventa meta nem 'falta R$ 0': mostra a reserva", async () => {
+    const bot = await visao(snapshotTreino({ metaRenda: null }));
+    expect(bot).not.toMatch(/Falta para a meta/);
+    expect(bot).toMatch(/Reserva/);
+  });
+
+  it("patrimônio é o saldo de todas as contas mais a bolsa", async () => {
+    const bot = await visao(snapshotTreino());
+    expect(bot).toMatch(/Patrimônio: \*\*R\$\s21\.406,41\*\*/);
+  });
+
+  it("a nota vem do plano de rebalanceamento, com o aviso de que pesa quando é baixa", async () => {
+    const base = snapshotTreino();
+    const plan = {
+      ...base.plan!,
+      sugestoes: [
+        { id: "reserva", prioridade: "alta" as const, titulo: "Complete a reserva", detalhe: "" },
+        { id: "caixa", prioridade: "alta" as const, titulo: "Invista os parados", detalhe: "" },
+        { id: "conc-acao", prioridade: "media" as const, titulo: "Concentração", detalhe: "" },
+        { id: "taxas", prioridade: "baixa" as const, titulo: "Taxas", detalhe: "" },
+      ],
+    };
+    expect(planScore(plan)).toBe(100 - 25 - 25 - 10 - 4);
+    const bot = await visao({ ...base, plan });
+    expect(bot).toMatch(/Nota da carteira: \*\*36\*\* \(de 100 · veja o que pesa abaixo\)/);
+  });
+
+  it("nota alta não leva o aviso de 'o que pesa'", async () => {
+    const bot = await visao(snapshotTreino());
+    expect(bot).toMatch(/Nota da carteira: \*\*\d+\*\* \(de 100\)/);
+  });
+
+  it("sem plano (sem carteira para analisar) a nota é omitida, não vira 0 nem 'calculando'", async () => {
+    const bot = await visao(snapshotTreino({ plan: null }));
+    expect(bot).toMatch(/Nota da carteira: \*\*—\*\* \(sem dados para calcular\)/);
+    expect(bot).not.toMatch(/calculando|\*\*0\*\*/);
+  });
+
+  it("meta batida diz 'Atingida' em vez de 'Falta R$ 0,00'", () => {
+    const ctx = { ...botContextFromSnapshot(snapshotTreino({ metaRenda: 200 })), totalRendaMensal: 350 };
+    const bot = msgToMarkdown(replyFor("visao", ctx, null));
+    expect(bot).toMatch(/Meta de renda: \*\*Atingida\*\* \(meta R\$\s200,00\)/);
+    expect(bot).not.toMatch(/Falta para a meta/);
   });
 });
