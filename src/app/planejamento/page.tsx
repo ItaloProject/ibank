@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/select";
 import {
   Pencil, FolderPlus, TrendingUp, TrendingDown,
-  ChevronLeft, ChevronRight, Copy, FileDown, Loader2,
+  ChevronLeft, ChevronRight, Copy, FileDown, Loader2, Plus, RefreshCw,
 } from "lucide-react";
 import { format, addMonths, subMonths, startOfMonth, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -620,7 +620,7 @@ function PlanejamentoContent({ userId }: { userId: string }) {
         <p className="text-sm text-muted-foreground/50">Clique em &quot;Novo grupo&quot; para começar</p>
       </motion.div>
     ) : (
-      <div className={cn("space-y-3", desktop ? "pb-10" : "pt-4 pb-24 sm:pt-6")}>
+      <div className={cn("space-y-3", desktop ? "pb-10" : "pt-2 pb-24")}>
         <div className="flex items-end justify-between gap-2">
           <div className="min-w-0 space-y-1">
             <p className="text-[10px] font-black uppercase tracking-[0.18em] text-foreground/55">
@@ -631,7 +631,7 @@ function PlanejamentoContent({ userId }: { userId: string }) {
                 </span>
               )}
             </p>
-            {monthTotal > 0 && (
+            {desktop && monthTotal > 0 && (
               <p className="text-sm" aria-live="polite">
                 {pendingTotal > 0 ? (
                   <>
@@ -655,7 +655,7 @@ function PlanejamentoContent({ userId }: { userId: string }) {
             {allCollapsed ? "Expandir todos" : "Recolher todos"}
           </button>
         </div>
-        {monthTotal > 0 && (
+        {desktop && monthTotal > 0 && (
           <div className="h-1 overflow-hidden rounded-full bg-border/60" aria-hidden="true">
             <div
               className="h-full rounded-full bg-emerald-500 transition-[width] duration-500"
@@ -715,7 +715,7 @@ function PlanejamentoContent({ userId }: { userId: string }) {
   return (
     <PageShell>
       <PageBody width="full" className="pt-0 space-y-0 md:flex-1 md:min-h-0 md:flex md:flex-col md:overflow-hidden">
-        {/* ── MOBILE / PWA: coluna do app (intacta) ───────────────────────────── */}
+        {/* ── MOBILE / PWA: mesmo layout do app Android ──────────────────────── */}
         <div className="md:hidden">
           <div className="sticky top-0 z-20 border-b border-border/70 bg-background">
             <div className={cn(PAGE_CONTENT, "space-y-2 py-2")}>
@@ -741,32 +741,27 @@ function PlanejamentoContent({ userId }: { userId: string }) {
                 </button>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="flex items-start justify-between gap-3 px-2.5 pb-1">
                 <button
                   type="button"
                   onClick={() => setSalaryOpen(true)}
                   aria-label={incomes.length === 0 ? "Informar renda do mês" : "Ver receitas do mês"}
-                  className="min-w-0 rounded-xl border bg-card px-2.5 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+                  className="min-w-0 space-y-1 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
                 >
-                  <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                    Renda
-                    <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
-                  </span>
-                  <span className={cn("block whitespace-nowrap font-display text-[13px] font-black tabular-nums leading-tight min-[380px]:text-sm", salary > 0 ? "text-foreground" : "text-muted-foreground/50")}>
-                    {salary > 0 ? fmt(salary) : "Informar"}
+                  <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Renda</span>
+                  <span className={cn("block whitespace-nowrap text-sm font-bold tabular-nums", salary > 0 ? "text-foreground" : "text-muted-foreground/50")}>
+                    {salary > 0 ? fmt(salary) : "—"}
                   </span>
                 </button>
-                <div className="min-w-0 rounded-xl border bg-card px-2.5 py-1.5">
+                <div className="min-w-0 space-y-1 text-center">
                   <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Gastos</span>
-                  <span className="block whitespace-nowrap font-display text-[13px] font-black tabular-nums leading-tight min-[380px]:text-sm">
-                    {fmt(totalActual)}
-                  </span>
+                  <span className="block whitespace-nowrap text-sm font-bold tabular-nums">{fmt(totalActual)}</span>
                 </div>
-                <div className="min-w-0 rounded-xl border bg-card px-2.5 py-1.5">
+                <div className="min-w-0 space-y-1 text-right">
                   <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Sobra</span>
                   <span
                     className={cn(
-                      "block whitespace-nowrap font-display text-[13px] font-black tabular-nums leading-tight min-[380px]:text-sm",
+                      "block whitespace-nowrap text-sm font-bold tabular-nums",
                       salary <= 0
                         ? "text-muted-foreground/50"
                         : sobra >= 0
@@ -778,65 +773,35 @@ function PlanejamentoContent({ userId }: { userId: string }) {
                   </span>
                 </div>
               </div>
-
-              <div
-                className="h-1 overflow-hidden rounded-full bg-muted"
-                role="progressbar"
-                aria-label="Renda usada"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={rendaUsadaPct}
-              >
-                <div
-                  className={cn("h-full rounded-full transition-all duration-500", progressTone)}
-                  style={{ width: `${salary > 0 ? Math.min(100, (totalActual / salary) * 100) : 0}%` }}
-                />
-              </div>
             </div>
           </div>
 
-          <div className={cn(PAGE_CONTENT, "space-y-3 pt-3")}>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              <Button onClick={openNewGroup} className="min-h-11">
-                <FolderPlus className="h-4 w-4" />
+          <div className={cn(PAGE_CONTENT, "space-y-2.5 pt-5")}>
+            <div className="grid grid-cols-2 gap-2.5">
+              <Button onClick={() => setSalaryOpen(true)} className="min-h-11">
+                <Plus className="h-4 w-4" />
+                Renda
+              </Button>
+              <Button variant="outline" onClick={openNewGroup} className="min-h-11">
+                <Plus className="h-4 w-4" />
                 Novo grupo
               </Button>
-              <Button variant="outline" className="min-h-11" onClick={() => setCopyOpen(true)}>
-                <Copy className="h-4 w-4" />
-                Repetir mês
-              </Button>
+            </div>
+            <div className="flex justify-end gap-1">
               <Button
                 variant="ghost"
-                className="min-h-11 col-span-2 sm:col-span-1"
+                size="sm"
+                className="min-h-10 text-muted-foreground"
                 onClick={exportPdf}
                 disabled={items.length === 0 || pdfBusy}
               >
-                {pdfBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
+                {pdfBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />}
                 Gerar PDF
               </Button>
-            </div>
-
-            <div className="grid grid-cols-2 rounded-xl border bg-card py-2.5 text-xs">
-              <div className="space-y-0.5 px-3">
-                <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-blue-500">
-                  Fixos
-                  <HelpTip label="fixos">
-                    Soma do que você já gastou (valor real) nos itens fixos. O &quot;de R$&quot; é o planejado.
-                  </HelpTip>
-                </p>
-                <p className="font-display text-sm font-black tabular-nums">{fmt(totalFixoActual)}</p>
-                <p className="text-[11px] text-muted-foreground tabular-nums">de {fmt(totalFixoPlanned)}</p>
-              </div>
-              <div className="space-y-0.5 border-l border-border px-3">
-                <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-orange-400">
-                  Variáveis
-                  <HelpTip label="variáveis">
-                    Soma do que você já gastou (valor real) nos itens variáveis. O &quot;de R$&quot; é o planejado.
-                  </HelpTip>
-                </p>
-                <p className="font-display text-sm font-black tabular-nums">{fmt(totalVarActual)}</p>
-                <p className="text-[11px] text-muted-foreground tabular-nums">de {fmt(totalVarPlanned)}</p>
-              </div>
+              <Button variant="ghost" size="sm" className="min-h-10" onClick={() => setCopyOpen(true)}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                Repetir mês
+              </Button>
             </div>
           </div>
 
@@ -988,7 +953,6 @@ function PlanejamentoContent({ userId }: { userId: string }) {
         item={actionsItem}
         onClose={() => setActionsItem(null)}
         onEdit={(item) => { setActionsItem(null); openEditItem(item); }}
-        onEditActual={(item) => { setActionsItem(null); setActualItem(item); }}
         onDelete={(item) => { setActionsItem(null); openDeleteItem(item); }}
       />
 

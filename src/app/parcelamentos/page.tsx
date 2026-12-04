@@ -375,11 +375,11 @@ function ParcelamentosContent({ userId }: { userId: string }) {
   const headerActions = (
     <div className="flex flex-wrap items-center gap-2">
       {dueThisMonth.length > 0 && (
-        <Button type="button" size="sm" variant="outline" className="min-h-11 md:min-h-10" onClick={() => void handlePayMonth()}>
+        <Button type="button" size="sm" variant="outline" className="min-h-10" onClick={() => void handlePayMonth()}>
           Marcar do mês ({dueThisMonth.length})
         </Button>
       )}
-      <Button type="button" size="sm" className="min-h-11 md:min-h-10" onClick={openNew}>
+      <Button type="button" size="sm" className="min-h-10" onClick={openNew}>
         <Plus className="h-4 w-4" aria-hidden="true" />
         Novo parcelamento
       </Button>
@@ -444,9 +444,9 @@ function ParcelamentosContent({ userId }: { userId: string }) {
 
   return (
     <PageShell>
-      {/* ── MOBILE / PWA ─────────────────────────────────────────────────────── */}
+      {/* ── MOBILE / PWA: mesmo layout do app Android ──────────────────────── */}
       <div className="md:hidden">
-        <PageHeader title="Parcelamentos" description="Compras parceladas em andamento" actions={headerActions} />
+        <PageHeader title="Parcelamentos" description="Compras parceladas em andamento" />
 
         <PageBody>
           {plans.length > 0 && (
@@ -458,6 +458,20 @@ function ParcelamentosContent({ userId }: { userId: string }) {
                   ? "Todos quitados"
                   : `${active.length} ${active.length === 1 ? "ativo" : "ativos"} · ${plans.length} no total · ${fmt(parcelasMesAtual)} por mês`}
               </p>
+            </div>
+          )}
+
+          {plans.length > 0 && (
+            <div className="space-y-2">
+              <Button type="button" className="min-h-11 w-full" onClick={openNew}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Novo parcelamento
+              </Button>
+              {dueThisMonth.length > 0 && (
+                <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => void handlePayMonth()}>
+                  Marcar do mês ({dueThisMonth.length})
+                </Button>
+              )}
             </div>
           )}
 

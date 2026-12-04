@@ -80,15 +80,14 @@ interface ItemActionsDialogProps {
   item: ExpenseItem | null;
   onClose: () => void;
   onEdit: (item: ExpenseItem) => void;
-  onEditActual: (item: ExpenseItem) => void;
   onDelete: (item: ExpenseItem) => void;
 }
 
 const ACTION =
   "flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation";
 
-/** Ações de um item: editar, ajustar o gasto real e excluir (ou ir ao Parcelamento de origem). */
-export function ItemActionsDialog({ item, onClose, onEdit, onEditActual, onDelete }: ItemActionsDialogProps) {
+/** Ações de um item: editar e excluir (ou ir ao Parcelamento de origem). O gasto real se edita tocando no valor. */
+export function ItemActionsDialog({ item, onClose, onEdit, onDelete }: ItemActionsDialogProps) {
   return (
     <Dialog open={!!item} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-sm">
@@ -96,15 +95,9 @@ export function ItemActionsDialog({ item, onClose, onEdit, onEditActual, onDelet
           <div className="space-y-2">
             <DialogHeader>
               <DialogTitle className="break-words">{item.name}</DialogTitle>
-              <DialogDescription>O que você quer fazer com este item?</DialogDescription>
+              <DialogDescription>Ações do item</DialogDescription>
             </DialogHeader>
             <div className="space-y-1 pt-1">
-              <button type="button" className={ACTION} onClick={() => { onEditActual(item); }}>
-                <span className="flex h-5 w-5 items-center justify-center text-base font-semibold text-muted-foreground" aria-hidden="true">
-                  R$
-                </span>
-                Editar gasto real
-              </button>
               <button type="button" className={ACTION} onClick={() => { onEdit(item); }}>
                 <Pencil className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
                 Editar item

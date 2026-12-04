@@ -67,11 +67,92 @@ export function GroupSection({
   const remaining = items.reduce((s, i) => (i.paid ? s : s + Math.max(Number(i.planned) || 0, Number(i.actual) || 0)), 0);
 
   return (
-    <section
-      aria-labelledby={`${bodyId}-titulo`}
-      className="overflow-hidden rounded-xl border bg-card"
-    >
-      <div className="flex items-start gap-1 py-2 pl-3 pr-2">
+    <section aria-label={group.name} className="overflow-hidden rounded-xl border bg-card">
+      <div className="flex items-center gap-1 py-2 pl-1 pr-2 md:hidden">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={!collapsed}
+          aria-controls={bodyId}
+          className="flex min-w-0 flex-1 items-center rounded-lg py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center">
+            <ChevronDown
+              className={cn("h-[18px] w-[18px] text-muted-foreground transition-transform duration-200", !collapsed && "rotate-180")}
+              aria-hidden="true"
+            />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-2">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: group.color }} aria-hidden="true" />
+              <span className={cn("truncate text-[11px] font-black uppercase tracking-[0.18em]", done && "text-muted-foreground")}>
+                {group.name}
+              </span>
+            </span>
+            <span className="mt-1 block truncate text-[11px] tabular-nums text-muted-foreground">
+              {planned > 0 ? `planejado ${fmt(planned)} · ` : ""}{items.length} {items.length === 1 ? "item" : "itens"}
+            </span>
+          </span>
+          <span className="shrink-0 pl-2 pr-1 text-right">
+            <span className="block whitespace-nowrap text-sm font-black tabular-nums">{fmt(actual)}</span>
+            <span className={cn("block text-[11px]", done ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
+              {done ? "concluído" : "gasto"}
+            </span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={onAddItem}
+          aria-label={`Adicionar item em ${group.name}`}
+          className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-[10px] border px-2.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+        >
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          Item
+        </button>
+      </div>
+
+      {!collapsed && (
+        <div className="flex items-center gap-0.5 pb-1 pl-3 pr-1 md:hidden">
+          <button
+            type="button"
+            onClick={onToggleDone}
+            aria-pressed={done}
+            aria-label={done ? `${group.name} está feito neste mês. Desmarcar` : `Marcar ${group.name} como feito neste mês`}
+            className={cn(
+              "min-h-10 rounded-lg px-1 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation",
+              done ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {done ? "Feito" : "Marcar como feito"}
+          </button>
+          <span className="flex-1" />
+          <button
+            type="button"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+            onClick={onShare}
+            aria-label={`Compartilhar ${group.name} no WhatsApp`}
+          >
+            <Share2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="min-h-10 rounded-lg px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+            onClick={onEditGroup}
+          >
+            Editar grupo
+          </button>
+          <button
+            type="button"
+            className="min-h-10 rounded-lg px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+            onClick={onDeleteGroup}
+            aria-label={`Excluir grupo ${group.name}`}
+          >
+            Excluir
+          </button>
+        </div>
+      )}
+
+      <div className="hidden items-start gap-1 py-2 pl-3 pr-2 md:flex">
         <button
           type="button"
           onClick={onToggle}
@@ -150,7 +231,7 @@ export function GroupSection({
         </div>
       </div>
 
-      <div className="flex items-center gap-3 pb-3 pl-4 pr-3">
+      <div className="hidden items-center gap-3 pb-3 pl-4 pr-3 md:flex">
         {planned > 0 ? (
           <div
             className={cn("h-1 flex-1 overflow-hidden rounded-full transition-opacity duration-300", done && "opacity-35")}
@@ -181,35 +262,6 @@ export function GroupSection({
           {done ? "Feito" : "Marcar como feito"}
         </button>
       </div>
-
-      {!collapsed && (
-        <div className="flex items-center justify-end gap-0.5 border-t border-border/40 py-0.5 pl-2 pr-1 md:hidden">
-          <button
-            type="button"
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
-            onClick={onShare}
-            aria-label={`Compartilhar ${group.name} no WhatsApp`}
-          >
-            <Share2 className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="min-h-10 rounded-lg px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
-            onClick={onEditGroup}
-            aria-label={`Editar grupo ${group.name}`}
-          >
-            Editar grupo
-          </button>
-          <button
-            type="button"
-            className="min-h-10 rounded-lg px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
-            onClick={onDeleteGroup}
-            aria-label={`Excluir grupo ${group.name}`}
-          >
-            Excluir
-          </button>
-        </div>
-      )}
 
       {!collapsed && (
         <div id={bodyId} className="border-t">
@@ -257,16 +309,7 @@ export function GroupSection({
                         className={cn("h-1.5 w-1.5 shrink-0 rounded-full", item.type === "fixo" ? "bg-blue-500" : "bg-orange-400", item.paid && "opacity-40")}
                         title={item.type === "fixo" ? "Fixo" : "Variável"}
                       />
-                      <span className="min-w-0 flex-1">
-                        <span className={cn("block truncate text-sm font-medium leading-snug", item.paid && "text-muted-foreground")}>{item.name}</span>
-                        {item.installment_id ? (
-                          <span className="block truncate text-[10px] text-muted-foreground/70">Parcelamento · lançado automaticamente</span>
-                        ) : item.planned > 0 && (
-                          <span className={cn("block truncate text-[10px] tabular-nums", item.actual > item.planned ? "text-destructive" : "text-muted-foreground/70")}>
-                            Planejado {fmt(item.planned)}
-                          </span>
-                        )}
-                      </span>
+                      <span className={cn("min-w-0 flex-1 truncate text-sm font-medium", item.paid && "text-muted-foreground")}>{item.name}</span>
                       <span className="shrink-0 pl-1 text-sm font-bold tabular-nums">{fmt(item.actual)}</span>
                     </button>
                     <button
