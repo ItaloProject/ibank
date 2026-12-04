@@ -100,6 +100,15 @@ function PlanejamentoContent({ userId }: { userId: string }) {
     });
   }
 
+  // Como no app: sem preferência salva e com muitos itens, o mês abre com os grupos recolhidos.
+  const autoCollapsedRef = useRef(false);
+  useEffect(() => {
+    if (autoCollapsedRef.current || loading || groups.length === 0 || items.length < 8) return;
+    autoCollapsedRef.current = true;
+    try { if (localStorage.getItem(COLLAPSED_KEY)) return; } catch { /* sem storage */ }
+    setCollapsed(new Set(groups.map((g) => g.id)));
+  }, [loading, groups, items.length]);
+
   // Group form
   const [groupOpen, setGroupOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<ExpenseGroup | null>(null);
@@ -561,15 +570,6 @@ function PlanejamentoContent({ userId }: { userId: string }) {
     }
   }
   const allCollapsed = groups.length > 0 && groups.every(g => collapsed.has(g.id));
-
-  // Como no app: sem preferência salva e com muitos itens, o mês abre com os grupos recolhidos.
-  const autoCollapsedRef = useRef(false);
-  useEffect(() => {
-    if (autoCollapsedRef.current || loading || groups.length === 0 || items.length < 8) return;
-    autoCollapsedRef.current = true;
-    try { if (localStorage.getItem(COLLAPSED_KEY)) return; } catch { /* sem storage */ }
-    setCollapsed(new Set(groups.map((g) => g.id)));
-  }, [loading, groups, items.length]);
 
   function setAllCollapsed(value: boolean) {
     const next = value ? new Set(groups.map(g => g.id)) : new Set<string>();
