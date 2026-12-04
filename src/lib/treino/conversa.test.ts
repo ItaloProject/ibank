@@ -263,3 +263,46 @@ describe("sem regressão: pedidos completos não viram interrogatório", () => {
     expect(t.rota).not.toMatch(/^conversa:(comparar|anos|aporte)/);
   });
 });
+
+describe("cancelar encerra o fluxo pendente com resposta curta", () => {
+  const fluxos: [string, string[]][] = [
+    ["venda", ["quero vender"]],
+    ["valor", ["quero investir"]],
+    ["prazo", ["quero investir 5 mil"]],
+    ["objetivo", ["quero guardar dinheiro"]],
+    ["comprar", ["comprar"]],
+    ["comparação", ["quanto rende 2000 no cdb em 6 meses"]],
+    ["estimativa", ["to com 10 mil parado"]],
+    ["aporte", ["dá pra viver de renda com 5 mil?", "sim"]],
+  ];
+  for (const [nome, inicio] of fluxos) {
+    for (const cancela of ["cancelar", "Cancela!", "deixa", "desiste", "deixa pra lá", "esquece"]) {
+      it(`${nome}: "${cancela}" encerra`, async () => {
+        const t = await ultimo(...inicio, cancela);
+        expect(t.rota).toBe("conversa:cancelado");
+        expect(t.bot).toMatch(/cancelei/);
+        expect(t.bot).not.toMatch(/Não entendi|Veja o que eu sei/);
+        expect(t.bot.length).toBeLessThan(120);
+      });
+    }
+  }
+
+  it("depois de cancelar, uma pergunta nova funciona normalmente", async () => {
+    const t = await ultimo("quero vender", "cancelar", "o que é cdb?");
+    expect(t.bot).toMatch(/Certificado de Depósito Bancário/);
+  });
+
+  it("'cancelar' sem nada pendente não vira cancelamento", async () => {
+    const t = await ultimo("cancelar");
+    expect(t.rota).not.toBe("conversa:cancelado");
+  });
+
+  it("'não' dentro de uma pergunta com opções também encerra; 'não sei' continua escolhendo padrão", async () => {
+    expect((await ultimo("quero vender", "não")).rota).toBe("conversa:cancelado");
+    expect((await ultimo("quero investir", "não sei")).rota).toBe("conversa:prazo");
+  });
+
+  it("'não' a uma oferta segue com a recusa de sempre", async () => {
+    expect((await ultimo("quanto rende 2000 no cdb em 6 meses", "não")).rota).toBe("conversa:recusa");
+  });
+});

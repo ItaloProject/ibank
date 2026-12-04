@@ -168,6 +168,9 @@ const RE_OFERTA = {
 const SIM = /^(?:sim|s|ss|claro|quero|quero sim|pode|pode sim|pode ser|bora|vamos|manda|manda ver|faz|faz isso|isso|isso mesmo|ok|okay|uhum|aham|com certeza|por favor|pfv|positivo|show|beleza)(?: por favor| pfv| mesmo| ai| ver| sim)?$/;
 const NAO = /^(?:nao|n|nao quero|agora nao|deixa|deixa pra la|depois|nao precisa|nao obrigado|nao valeu|nope|por enquanto nao)(?: obrigado| obrigada| valeu)?$/;
 
+const CANCELA = /^(?:cancel\w*|desist\w*|esquece|esquece isso|deixa quieto|deixa isso|deixa pra la|deixa|para|parar|pare|chega|sair|voltar|volta|fechar|encerrar|encerra|nao quero mais|nao quero|deixa de lado|melhor nao|esquece isso ai)(?: isso| tudo| por favor| pfv| obrigado| obrigada| valeu)?$/;
+const CANCELADO = "Tudo bem, cancelei. Se quiser retomar, é só me dizer o que você precisa.";
+
 function limparCurta(t: string): string {
   return t.replace(/[?!.,;]+/g, " ").replace(/\s+/g, " ").trim();
 }
@@ -249,6 +252,8 @@ const responde = (texto: string, rota: string): Passo => ({ tipo: "responde", te
 async function resolver(p: Pendencia, t: string, msgs: LocalMessage[], deps: ConversaDeps): Promise<Passo | null> {
   const curta = limparCurta(t);
   const semPreferencia = SEM_PREFERENCIA.test(t);
+
+  if (CANCELA.test(curta) || (p.id !== "oferta" && NAO.test(curta))) return responde(CANCELADO, "conversa:cancelado");
 
   switch (p.id) {
     case "valor": {
