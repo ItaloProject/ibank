@@ -865,7 +865,7 @@ function PlanejamentoContent({ userId }: { userId: string }) {
                     className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border px-3 text-[12px] font-bold text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
                   >
                     <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
-                    {incomes.length === 0 ? "Informar" : "Receitas"}
+                    {incomes.length === 0 ? "Informar renda" : "Ver receitas"}
                   </button>
                 </div>
 
@@ -903,9 +903,9 @@ function PlanejamentoContent({ userId }: { userId: string }) {
                   </div>
                   <div className="flex justify-between gap-3 text-[11px]">
                     <span className="text-muted-foreground">
-                      {salary > 0 ? `${rendaUsadaPct}% da renda usada` : "Informe a renda para acompanhar"}
+                      {salary > 0 ? `${rendaUsadaPct}% da renda usada` : "Informe a renda para acompanhar o mês"}
                     </span>
-                    <span className="shrink-0 font-semibold tabular-nums text-foreground">{fmt(totalActual)}</span>
+                    <span className="shrink-0 font-semibold tabular-nums text-foreground">{fmt(totalActual)} gastos</span>
                   </div>
                 </div>
 

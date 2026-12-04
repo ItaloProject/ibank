@@ -349,96 +349,150 @@ function ParcelamentosContent({ userId }: { userId: string }) {
 
   const dueThisMonth = active.filter((p) => isDueThisMonth(p));
 
-  return (
-    <PageShell>
-      <PageHeader
-        title="Parcelamentos"
-        description="Compras parceladas em andamento"
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {dueThisMonth.length > 0 && (
-              <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => void handlePayMonth()}>
-                Marcar do mês ({dueThisMonth.length})
-              </Button>
-            )}
-            <Button type="button" size="sm" className="min-h-11" onClick={openNew}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Novo parcelamento
-            </Button>
+  const headerActions = (
+    <div className="flex flex-wrap items-center gap-2">
+      {dueThisMonth.length > 0 && (
+        <Button type="button" size="sm" variant="outline" className="min-h-11 md:min-h-10" onClick={() => void handlePayMonth()}>
+          Marcar do mês ({dueThisMonth.length})
+        </Button>
+      )}
+      <Button type="button" size="sm" className="min-h-11 md:min-h-10" onClick={openNew}>
+        <Plus className="h-4 w-4" aria-hidden="true" />
+        Novo parcelamento
+      </Button>
+    </div>
+  );
+
+  const emptyState = (
+    <div className="flex flex-col items-center justify-center py-20 gap-3 text-center">
+      <Layers className="h-12 w-12 text-muted-foreground/30" aria-hidden="true" />
+      <p className="font-semibold">Nenhum parcelamento</p>
+      <p className="text-sm text-muted-foreground max-w-[32ch]">
+        Cadastre uma compra parcelada para acompanhar quanto falta e quando termina.
+      </p>
+      <Button type="button" className="mt-2" onClick={openNew}>
+        <Plus className="h-4 w-4" aria-hidden="true" />
+        Novo parcelamento
+      </Button>
+    </div>
+  );
+
+  const listas = (desktop: boolean) => (
+    <>
+      <section className="space-y-2.5" aria-labelledby={desktop ? "plans-active-desktop" : "plans-active"}>
+        <h2
+          id={desktop ? "plans-active-desktop" : "plans-active"}
+          className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground px-0.5"
+        >
+          Em andamento ({active.length})
+        </h2>
+        {active.length > 0 ? (
+          <div className={desktop ? "grid grid-cols-1 gap-4 xl:grid-cols-2 xl:items-start" : "space-y-2.5"}>
+            {active.map((plan) => (
+              <PlanCard key={plan.id} plan={plan} group={groups.find((g) => g.id === plan.plan_group_id)} onPay={handlePay} onEdit={openEdit} />
+            ))}
           </div>
-        }
-      />
-
-      <PageBody>
-
-        {/* ── KPI summary ── */}
-        {plans.length > 0 && (
-          <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
-            <div className="min-w-0 rounded-xl bg-card border px-3 py-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground mb-1.5 leading-tight">Em aberto</p>
-              <p className="text-sm font-display font-black tabular-nums leading-none truncate">{fmt(totalEmAberto)}</p>
+        ) : (
+          <div className="flex items-center gap-3 rounded-xl border bg-card px-4 py-4">
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" aria-hidden="true" />
+            <div>
+              <p className="text-sm font-semibold">Tudo quitado</p>
+              <p className="text-xs text-muted-foreground">Nenhuma parcela em aberto.</p>
             </div>
-            <div className="min-w-0 rounded-xl bg-card border px-3 py-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground mb-1.5 leading-tight">Parcela média</p>
-              <p className="text-sm font-display font-black tabular-nums leading-none truncate">{fmt(parcelasMesAtual)}</p>
-            </div>
-            <div className="rounded-xl bg-card border px-3 py-3 text-center">
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground mb-1.5 leading-tight">Ativos</p>
-              <p className="text-sm font-display font-black tabular-nums leading-none">{active.length}</p>
-            </div>
-          </div>
-        )}
-
-        {/* ── Empty state ── */}
-        {plans.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-20 gap-3 text-center">
-            <Layers className="h-12 w-12 text-muted-foreground/30" aria-hidden="true" />
-            <p className="font-semibold">Nenhum parcelamento</p>
-            <p className="text-sm text-muted-foreground max-w-[32ch]">
-              Cadastre uma compra parcelada para acompanhar quanto falta e quando termina.
-            </p>
-            <Button type="button" className="mt-2" onClick={openNew}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Novo parcelamento
-            </Button>
           </div>
         )}
+      </section>
 
-        {/* ── Em andamento ── */}
-        {plans.length > 0 && (
-          <section className="space-y-2.5" aria-labelledby="plans-active">
-            <h2 id="plans-active" className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground px-0.5">
-              Em andamento ({active.length})
-            </h2>
-            {active.length > 0 ? (
-              active.map((plan) => (
-                <PlanCard key={plan.id} plan={plan} group={groups.find((g) => g.id === plan.plan_group_id)} onPay={handlePay} onEdit={openEdit} />
-              ))
-            ) : (
-              <div className="flex items-center gap-3 rounded-xl border bg-card px-4 py-4">
-                <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-semibold">Tudo quitado</p>
-                  <p className="text-xs text-muted-foreground">Nenhuma parcela em aberto.</p>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* ── Quitados ── */}
-        {done.length > 0 && (
-          <section className="space-y-2.5" aria-labelledby="plans-done">
-            <h2 id="plans-done" className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground px-0.5">
-              Quitados ({done.length})
-            </h2>
+      {done.length > 0 && (
+        <section className="space-y-2.5" aria-labelledby={desktop ? "plans-done-desktop" : "plans-done"}>
+          <h2
+            id={desktop ? "plans-done-desktop" : "plans-done"}
+            className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground px-0.5"
+          >
+            Quitados ({done.length})
+          </h2>
+          <div className={desktop ? "grid grid-cols-1 gap-4 xl:grid-cols-2 xl:items-start" : "space-y-2.5"}>
             {done.map((plan) => (
               <PlanCard key={plan.id} plan={plan} onPay={handlePay} onEdit={openEdit} />
             ))}
-          </section>
-        )}
+          </div>
+        </section>
+      )}
+    </>
+  );
 
-      </PageBody>
+  return (
+    <PageShell>
+      {/* ── MOBILE / PWA: coluna do app (intacta) ───────────────────────────── */}
+      <div className="md:hidden">
+        <PageHeader title="Parcelamentos" description="Compras parceladas em andamento" actions={headerActions} />
+
+        <PageBody>
+          {plans.length > 0 && (
+            <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+              <div className="min-w-0 rounded-xl bg-card border px-3 py-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground mb-1.5 leading-tight">Em aberto</p>
+                <p className="text-sm font-display font-black tabular-nums leading-none truncate">{fmt(totalEmAberto)}</p>
+              </div>
+              <div className="min-w-0 rounded-xl bg-card border px-3 py-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground mb-1.5 leading-tight">Parcela média</p>
+                <p className="text-sm font-display font-black tabular-nums leading-none truncate">{fmt(parcelasMesAtual)}</p>
+              </div>
+              <div className="rounded-xl bg-card border px-3 py-3 text-center">
+                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground mb-1.5 leading-tight">Ativos</p>
+                <p className="text-sm font-display font-black tabular-nums leading-none">{active.length}</p>
+              </div>
+            </div>
+          )}
+
+          {plans.length === 0 ? emptyState : listas(false)}
+        </PageBody>
+      </div>
+
+      {/* ── DESKTOP: resumo à esquerda + cards em grade ─────────────────────── */}
+      <div className="hidden md:block">
+        <header className="flex items-end justify-between gap-6 border-b border-border px-8 py-5">
+          <div className="min-w-0 space-y-1">
+            <h1 className="font-display text-[1.75rem] font-semibold tracking-tight text-foreground">Parcelamentos</h1>
+            <p className="text-sm text-muted-foreground">Compras parceladas em andamento</p>
+          </div>
+          <div className="shrink-0">{headerActions}</div>
+        </header>
+
+        {plans.length === 0 ? (
+          <div className="px-8">{emptyState}</div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)]">
+            <aside className="space-y-6 border-b border-border px-8 py-6 lg:border-b-0 lg:border-r lg:pr-7">
+              <section className="space-y-5" aria-labelledby="resumo-parcelamentos">
+                <h2 id="resumo-parcelamentos" className="text-base font-bold tracking-tight text-foreground">
+                  Resumo
+                </h2>
+                <div className="space-y-1">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">Em aberto</p>
+                  <p className="font-display text-3xl font-black tabular-nums leading-none">{fmt(totalEmAberto)}</p>
+                </div>
+                <dl className="space-y-3 border-t border-border pt-4">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">Parcela média</dt>
+                    <dd className="font-display text-base font-black tabular-nums">{fmt(parcelasMesAtual)}</dd>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">Ativos</dt>
+                    <dd className="font-display text-base font-black tabular-nums">{active.length}</dd>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">Quitados</dt>
+                    <dd className="font-display text-base font-black tabular-nums">{done.length}</dd>
+                  </div>
+                </dl>
+              </section>
+            </aside>
+
+            <main className="space-y-6 px-8 py-6">{listas(true)}</main>
+          </div>
+        )}
+      </div>
 
       {/* ── Dialog: criar / editar ── */}
       <Dialog open={isFormOpen} onOpenChange={(v) => { if (!v) closeForm(); }}>
