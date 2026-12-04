@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronDown, Circle, CircleCheck, Layers, Pencil, Plus, Share2, Trash2 } from "lucide-react";
+import { ChevronDown, Circle, CircleCheck, Layers, MoreVertical, Pencil, Plus, Share2, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { MoneyInput } from "@/components/ui/money-input";
 import { cn } from "@/lib/utils";
@@ -38,7 +38,7 @@ const ICON_BTN = "flex h-10 w-10 items-center justify-center rounded-lg text-mut
 const ITEM_GRID = "grid grid-cols-[2.5rem_minmax(0,1fr)_6rem_2.5rem_2.5rem] items-center gap-x-1 md:grid-cols-[2.25rem_minmax(0,1fr)_6.5rem_2.25rem_2.25rem]";
 
 export function GroupSection({
-  group, items, collapsed, done, onToggle, onToggleDone, onTogglePaid, onAddItem, onShare, onEditGroup, onDeleteGroup, onEditItem, onDeleteItem, onActual,
+  group, items, collapsed, done, onToggle, onToggleDone, onTogglePaid, onAddItem, onShare, onEditGroup, onDeleteGroup, onEditItem, onDeleteItem, onActual, onEditActual, onItemActions,
 }: {
   group: ExpenseGroup;
   items: ExpenseItem[];
@@ -54,6 +54,8 @@ export function GroupSection({
   onEditItem: (item: ExpenseItem) => void;
   onDeleteItem: (item: ExpenseItem) => void;
   onActual: (item: ExpenseItem, value: number) => void;
+  onEditActual: (item: ExpenseItem) => void;
+  onItemActions: (item: ExpenseItem) => void;
 }) {
   const planned = items.reduce((s, i) => s + i.planned, 0);
   const actual = items.reduce((s, i) => s + i.actual, 0);
@@ -120,24 +122,32 @@ export function GroupSection({
             </span>
           </span>
         </button>
-        <button type="button" className={ICON_BTN} onClick={onAddItem} aria-label={`Adicionar item em ${group.name}`} title="Adicionar item">
-          <Plus className="h-4 w-4" />
-        </button>
-        <button type="button" className={ICON_BTN} onClick={onShare} aria-label={`Compartilhar ${group.name} no WhatsApp`} title="Compartilhar">
-          <Share2 className="h-3.5 w-3.5" />
-        </button>
-        <button type="button" className={ICON_BTN} onClick={onEditGroup} aria-label={`Editar grupo ${group.name}`} title="Editar grupo">
-          <Pencil className="h-3.5 w-3.5" />
-        </button>
         <button
           type="button"
-          className={`${ICON_BTN} hover:bg-destructive/10 hover:text-destructive`}
-          onClick={onDeleteGroup}
-          aria-label={`Excluir grupo ${group.name}`}
-          title="Excluir grupo"
+          onClick={onAddItem}
+          aria-label={`Adicionar item em ${group.name}`}
+          className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-[10px] border px-2.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation md:h-9 md:w-9 md:justify-center md:border-0 md:px-0 md:text-muted-foreground md:hover:text-foreground"
         >
-          <Trash2 className="h-3.5 w-3.5" />
+          <Plus className="h-4 w-4 md:h-3.5 md:w-3.5" aria-hidden="true" />
+          <span className="md:sr-only">Item</span>
         </button>
+        <div className="hidden md:flex">
+          <button type="button" className={ICON_BTN} onClick={onShare} aria-label={`Compartilhar ${group.name} no WhatsApp`} title="Compartilhar">
+            <Share2 className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" className={ICON_BTN} onClick={onEditGroup} aria-label={`Editar grupo ${group.name}`} title="Editar grupo">
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            className={`${ICON_BTN} hover:bg-destructive/10 hover:text-destructive`}
+            onClick={onDeleteGroup}
+            aria-label={`Excluir grupo ${group.name}`}
+            title="Excluir grupo"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       <div className="flex items-center gap-3 pb-3 pl-4 pr-3">
@@ -173,6 +183,35 @@ export function GroupSection({
       </div>
 
       {!collapsed && (
+        <div className="flex items-center justify-end gap-0.5 border-t border-border/40 py-0.5 pl-2 pr-1 md:hidden">
+          <button
+            type="button"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+            onClick={onShare}
+            aria-label={`Compartilhar ${group.name} no WhatsApp`}
+          >
+            <Share2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="min-h-10 rounded-lg px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+            onClick={onEditGroup}
+            aria-label={`Editar grupo ${group.name}`}
+          >
+            Editar grupo
+          </button>
+          <button
+            type="button"
+            className="min-h-10 rounded-lg px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+            onClick={onDeleteGroup}
+            aria-label={`Excluir grupo ${group.name}`}
+          >
+            Excluir
+          </button>
+        </div>
+      )}
+
+      {!collapsed && (
         <div id={bodyId} className="border-t">
           {items.length === 0 ? (
             <button
@@ -185,7 +224,7 @@ export function GroupSection({
             </button>
           ) : (
             <ul className="divide-y divide-border/40">
-              <li aria-hidden="true" className={`${ITEM_GRID} pb-1 pl-2 pr-2 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/70`}>
+              <li aria-hidden="true" className={`${ITEM_GRID} max-md:hidden pb-1 pl-2 pr-2 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/70`}>
                 <span />
                 <span className="whitespace-nowrap pl-[0.875rem]">Item</span>
                 <span className="whitespace-nowrap pr-3 text-right">Gasto real</span>
@@ -193,67 +232,124 @@ export function GroupSection({
                 <span />
               </li>
               {items.map((item) => (
-                <li key={item.id} className={`${ITEM_GRID} py-2 pl-2 pr-2 transition-colors hover:bg-muted/10`}>
-                  <button
-                    type="button"
-                    onClick={() => onTogglePaid(item)}
-                    aria-pressed={!!item.paid}
-                    aria-label={item.paid ? `${item.name} está pago. Desmarcar` : `Marcar ${item.name} como pago`}
-                    title={item.paid ? "Pago" : "Marcar como pago"}
-                    className="flex h-10 w-10 items-center justify-center rounded-lg transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation md:h-9 md:w-9"
-                  >
-                    {item.paid ? (
-                      <CircleCheck className="h-[18px] w-[18px] text-emerald-500" aria-hidden="true" />
-                    ) : (
-                      <Circle className="h-[18px] w-[18px] text-muted-foreground/50" aria-hidden="true" />
-                    )}
-                  </button>
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className={cn("h-1.5 w-1.5 shrink-0 rounded-full", item.type === "fixo" ? "bg-blue-500" : "bg-orange-400", item.paid && "opacity-40")}
-                      title={item.type === "fixo" ? "Fixo" : "Variável"}
-                    />
-                    <div className="min-w-0">
-                      <span className={cn("block truncate text-sm font-medium leading-snug", item.paid && "text-muted-foreground")}>{item.name}</span>
-                      {item.installment_id ? (
-                        <span className="block truncate text-[10px] text-muted-foreground/70">Parcelamento · lançado automaticamente</span>
-                      ) : item.planned > 0 && (
-                        <span className={`block truncate text-[10px] tabular-nums ${item.actual > item.planned ? "text-destructive" : "text-muted-foreground/70"}`}>
-                          Planejado {fmt(item.planned)}
-                          {item.actual > item.planned && ` · ${fmt(item.actual - item.planned)} acima`}
-                          {item.actual > 0 && item.actual < item.planned && (
-                            <span className="text-emerald-600 dark:text-emerald-400">{` · ${fmt(item.planned - item.actual)} abaixo`}</span>
-                          )}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <ActualField item={item} onCommit={onActual} />
-                  <button type="button" className={ICON_BTN} onClick={() => onEditItem(item)} aria-label={`Editar ${item.name}`}>
-                    <Pencil className="h-3 w-3" />
-                  </button>
-                  {item.installment_id ? (
-                    <Link
-                      href="/parcelamentos"
-                      className={ICON_BTN}
-                      aria-label={`Gerenciar ${item.name} em Parcelamentos`}
-                      title="Gerenciar em Parcelamentos"
-                    >
-                      <Layers className="h-3 w-3" />
-                    </Link>
-                  ) : (
+                <li key={item.id}>
+                  <div className="flex min-h-12 items-center gap-1 py-1 pl-1 pr-1 md:hidden">
                     <button
                       type="button"
-                      className={`${ICON_BTN} hover:bg-destructive/10 hover:text-destructive`}
-                      onClick={() => onDeleteItem(item)}
-                      aria-label={`Excluir ${item.name}`}
+                      onClick={() => onTogglePaid(item)}
+                      aria-pressed={!!item.paid}
+                      aria-label={item.paid ? `${item.name} está pago. Desmarcar` : `Marcar ${item.name} como pago`}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
                     >
-                      <Trash2 className="h-3 w-3" />
+                      {item.paid ? (
+                        <CircleCheck className="h-[18px] w-[18px] text-emerald-500" aria-hidden="true" />
+                      ) : (
+                        <Circle className="h-[18px] w-[18px] text-muted-foreground/50" aria-hidden="true" />
+                      )}
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => onEditActual(item)}
+                      aria-label={`Editar gasto real de ${item.name}`}
+                      className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+                    >
+                      <span
+                        className={cn("h-1.5 w-1.5 shrink-0 rounded-full", item.type === "fixo" ? "bg-blue-500" : "bg-orange-400", item.paid && "opacity-40")}
+                        title={item.type === "fixo" ? "Fixo" : "Variável"}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className={cn("block truncate text-sm font-medium leading-snug", item.paid && "text-muted-foreground")}>{item.name}</span>
+                        {item.installment_id ? (
+                          <span className="block truncate text-[10px] text-muted-foreground/70">Parcelamento · lançado automaticamente</span>
+                        ) : item.planned > 0 && (
+                          <span className={cn("block truncate text-[10px] tabular-nums", item.actual > item.planned ? "text-destructive" : "text-muted-foreground/70")}>
+                            Planejado {fmt(item.planned)}
+                          </span>
+                        )}
+                      </span>
+                      <span className="shrink-0 pl-1 text-sm font-bold tabular-nums">{fmt(item.actual)}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onItemActions(item)}
+                      aria-label={`Ações de ${item.name}`}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+                    >
+                      <MoreVertical className="h-[18px] w-[18px]" aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div className={`hidden ${ITEM_GRID} py-2 pl-2 pr-2 transition-colors hover:bg-muted/10 md:grid`}>
+                    <button
+                      type="button"
+                      onClick={() => onTogglePaid(item)}
+                      aria-pressed={!!item.paid}
+                      aria-label={item.paid ? `${item.name} está pago. Desmarcar` : `Marcar ${item.name} como pago`}
+                      title={item.paid ? "Pago" : "Marcar como pago"}
+                      className="flex h-10 w-10 items-center justify-center rounded-lg transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation md:h-9 md:w-9"
+                    >
+                      {item.paid ? (
+                        <CircleCheck className="h-[18px] w-[18px] text-emerald-500" aria-hidden="true" />
+                      ) : (
+                        <Circle className="h-[18px] w-[18px] text-muted-foreground/50" aria-hidden="true" />
+                      )}
+                    </button>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className={cn("h-1.5 w-1.5 shrink-0 rounded-full", item.type === "fixo" ? "bg-blue-500" : "bg-orange-400", item.paid && "opacity-40")}
+                        title={item.type === "fixo" ? "Fixo" : "Variável"}
+                      />
+                      <div className="min-w-0">
+                        <span className={cn("block truncate text-sm font-medium leading-snug", item.paid && "text-muted-foreground")}>{item.name}</span>
+                        {item.installment_id ? (
+                          <span className="block truncate text-[10px] text-muted-foreground/70">Parcelamento · lançado automaticamente</span>
+                        ) : item.planned > 0 && (
+                          <span className={`block truncate text-[10px] tabular-nums ${item.actual > item.planned ? "text-destructive" : "text-muted-foreground/70"}`}>
+                            Planejado {fmt(item.planned)}
+                            {item.actual > item.planned && ` · ${fmt(item.actual - item.planned)} acima`}
+                            {item.actual > 0 && item.actual < item.planned && (
+                              <span className="text-emerald-600 dark:text-emerald-400">{` · ${fmt(item.planned - item.actual)} abaixo`}</span>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <ActualField item={item} onCommit={onActual} />
+                    <button type="button" className={ICON_BTN} onClick={() => onEditItem(item)} aria-label={`Editar ${item.name}`}>
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                    {item.installment_id ? (
+                      <Link
+                        href="/parcelamentos"
+                        className={ICON_BTN}
+                        aria-label={`Gerenciar ${item.name} em Parcelamentos`}
+                        title="Gerenciar em Parcelamentos"
+                      >
+                        <Layers className="h-3 w-3" />
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`${ICON_BTN} hover:bg-destructive/10 hover:text-destructive`}
+                        onClick={() => onDeleteItem(item)}
+                        aria-label={`Excluir ${item.name}`}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
+          )}
+          {items.length > 0 && (
+            <button
+              type="button"
+              onClick={onAddItem}
+              className="flex min-h-11 w-full items-center justify-center gap-1.5 border-t border-border/40 px-4 text-xs font-semibold text-foreground transition-colors hover:bg-muted/30 md:hidden"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Adicionar item
+            </button>
           )}
         </div>
       )}

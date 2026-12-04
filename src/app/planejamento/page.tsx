@@ -33,9 +33,9 @@ import { USERS } from "@/lib/user";
 import { PageShell, PageBody } from "@/components/mobile";
 import { PAGE_CONTENT } from "@/components/mobile/page-shell";
 import { cn } from "@/lib/utils";
-import { SplashScreen } from "@/components/splash-screen";
 import { HelpTip } from "@/components/ui/help-tip";
 import { IncomeDialog, type PlanIncome } from "@/components/planejamento/income-dialog";
+import { EditActualDialog, ItemActionsDialog } from "@/components/planejamento/item-dialogs";
 import { GroupSection, type ExpenseGroup, type ExpenseItem } from "@/components/planejamento/group-section";
 import { PlanGenie } from "@/components/planejamento/plan-genie";
 import { GroupShareDialog } from "@/components/planejamento/group-share-dialog";
@@ -457,9 +457,12 @@ function PlanejamentoContent({ userId }: { userId: string }) {
   }
 
   async function updateActual(item: ExpenseItem, actual: number) {
-    setItems((prev) => prev.map((i) => i.id === item.id ? { ...i, actual } : i));
+    const previous = item.actual;
+    const setActual = (value: number) =>
+      setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, actual: value } : i)));
+    setActual(actual);
     try {
-      await fetch(`/api/plan-items/${item.id}`, {
+      const res = await fetch(`/api/plan-items/${item.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -467,10 +470,15 @@ function PlanejamentoContent({ userId }: { userId: string }) {
           type: item.type, planned: item.planned, actual,
         }),
       });
+      if (!res.ok) throw new Error();
     } catch {
+      setActual(previous);
       toast.error("Erro ao salvar. Tente novamente.");
     }
   }
+
+  const [actualItem, setActualItem] = useState<ExpenseItem | null>(null);
+  const [actionsItem, setActionsItem] = useState<ExpenseItem | null>(null);
 
   // ── Totals ─────────────────────────────────────────────────────────────────
 
@@ -503,10 +511,6 @@ function PlanejamentoContent({ userId }: { userId: string }) {
   }, [groups, reportGroups, shareGroupId]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
-
-  if (loading) {
-    return <SplashScreen />;
-  }
 
   if (loadError) {
     return (
@@ -599,7 +603,11 @@ function PlanejamentoContent({ userId }: { userId: string }) {
   );
 
   const groupsList = (desktop: boolean) => (
-    groups.length === 0 ? (
+    loading ? (
+      <p role="status" className="py-16 text-center text-sm text-muted-foreground">
+        Carregando planejamento…
+      </p>
+    ) : groups.length === 0 ? (
       <motion.div
         className="flex flex-col items-center justify-center py-20 gap-2"
         initial={{ opacity: 0, scale: prefersReduced ? 1 : 0.92 }}
@@ -683,6 +691,8 @@ function PlanejamentoContent({ userId }: { userId: string }) {
                 onEditItem={openEditItem}
                 onDeleteItem={openDeleteItem}
                 onActual={updateActual}
+                onEditActual={setActualItem}
+                onItemActions={setActionsItem}
               />
             </motion.div>
           ))}
@@ -707,104 +717,85 @@ function PlanejamentoContent({ userId }: { userId: string }) {
       <PageBody width="full" className="pt-0 space-y-0 md:flex-1 md:min-h-0 md:flex md:flex-col md:overflow-hidden">
         {/* ── MOBILE / PWA: coluna do app (intacta) ───────────────────────────── */}
         <div className="md:hidden">
-          <div className={cn(PAGE_CONTENT, "pt-4 pb-3 space-y-3.5 shrink-0 sm:pt-6")}>
-            <div className="space-y-0.5">
-              <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground sm:text-[1.75rem]">
-                Plano
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                Organize o mês sem perder o que importa.
-              </p>
-            </div>
-
-            {monthNav}
-
-            <section className="rounded-2xl border bg-card p-[18px] space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <h2 className="text-base font-bold tracking-tight text-foreground">Resumo do mês</h2>
-                  <p className="text-[11px] text-muted-foreground">
-                    {incomes.length === 0
-                      ? "Renda ainda não informada"
-                      : `${incomes.length} ${incomes.length === 1 ? "receita" : "receitas"} cadastradas`}
-                  </p>
-                </div>
+          <div className="sticky top-0 z-20 border-b border-border/70 bg-background">
+            <div className={cn(PAGE_CONTENT, "space-y-2 py-2")}>
+              <div className="flex items-center">
                 <button
                   type="button"
-                  onClick={() => setSalaryOpen(true)}
-                  className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border bg-foreground/[0.05] px-3.5 text-[12px] font-bold text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
+                  onClick={goToPrev}
+                  aria-label="Mês anterior"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
                 >
-                  <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
-                  {incomes.length === 0 ? "Informar renda" : "Ver receitas"}
+                  <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                </button>
+                <span className="min-w-0 flex-1 text-center text-[15px] font-bold capitalize tracking-tight" aria-live="polite">
+                  {monthLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={goToNext}
+                  aria-label="Próximo mês"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+                >
+                  <ChevronRight className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">Renda</p>
-                  <p className={cn(
-                    "font-display text-2xl font-black tabular-nums leading-none sm:text-[1.75rem]",
-                    salary > 0 ? "text-foreground" : "text-muted-foreground/50",
-                  )}>
-                    {salary > 0 ? fmt(salary) : "—"}
-                  </p>
-                </div>
-                <div className="space-y-1 text-right">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">Sobra</p>
-                  <p className={cn(
-                    "font-display text-2xl font-black tabular-nums leading-none sm:text-[1.75rem]",
-                    salary <= 0
-                      ? "text-muted-foreground/50"
-                      : sobra >= 0
-                        ? "text-emerald-500 dark:text-emerald-400"
-                        : "text-destructive",
-                  )}>
-                    {salary > 0 ? fmt(sobra) : "—"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="h-[7px] overflow-hidden rounded-full bg-muted">
-                  <div
-                    className={cn("h-full rounded-full transition-all duration-500", progressTone)}
-                    style={{ width: `${salary > 0 ? Math.min(100, (totalActual / salary) * 100) : 0}%` }}
-                  />
-                </div>
-                <div className="flex justify-between gap-3 text-[11px]">
-                  <span className="text-muted-foreground">
-                    {salary > 0 ? `${rendaUsadaPct}% da renda usada` : "Informe a renda para acompanhar o mês"}
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSalaryOpen(true)}
+                  aria-label={incomes.length === 0 ? "Informar renda do mês" : "Ver receitas do mês"}
+                  className="min-w-0 rounded-xl border bg-card px-2.5 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+                >
+                  <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                    Renda
+                    <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
                   </span>
-                  <span className="shrink-0 font-semibold tabular-nums text-foreground">{fmt(totalActual)} gastos</span>
+                  <span className={cn("block whitespace-nowrap font-display text-[13px] font-black tabular-nums leading-tight min-[380px]:text-sm", salary > 0 ? "text-foreground" : "text-muted-foreground/50")}>
+                    {salary > 0 ? fmt(salary) : "Informar"}
+                  </span>
+                </button>
+                <div className="min-w-0 rounded-xl border bg-card px-2.5 py-1.5">
+                  <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Gastos</span>
+                  <span className="block whitespace-nowrap font-display text-[13px] font-black tabular-nums leading-tight min-[380px]:text-sm">
+                    {fmt(totalActual)}
+                  </span>
+                </div>
+                <div className="min-w-0 rounded-xl border bg-card px-2.5 py-1.5">
+                  <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Sobra</span>
+                  <span
+                    className={cn(
+                      "block whitespace-nowrap font-display text-[13px] font-black tabular-nums leading-tight min-[380px]:text-sm",
+                      salary <= 0
+                        ? "text-muted-foreground/50"
+                        : sobra >= 0
+                          ? "text-emerald-500 dark:text-emerald-400"
+                          : "text-destructive",
+                    )}
+                  >
+                    {salary > 0 ? fmt(sobra) : "—"}
+                  </span>
                 </div>
               </div>
 
-              <div className="h-px bg-border" />
-
-              <div className="grid grid-cols-2 gap-0">
-                <div className="space-y-1.5 pr-4">
-                  <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-blue-500">
-                    Fixos
-                    <HelpTip label="fixos">
-                      Soma do que você já gastou (valor real) nos itens fixos. O &quot;de R$&quot; é o planejado.
-                    </HelpTip>
-                  </p>
-                  <p className="font-display text-lg font-black tabular-nums leading-none">{fmt(totalFixoActual)}</p>
-                  <p className="text-[11px] text-muted-foreground tabular-nums">de {fmt(totalFixoPlanned)}</p>
-                </div>
-                <div className="space-y-1.5 border-l border-border pl-4">
-                  <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-orange-400">
-                    Variáveis
-                    <HelpTip label="variáveis">
-                      Soma do que você já gastou (valor real) nos itens variáveis. O &quot;de R$&quot; é o planejado.
-                    </HelpTip>
-                  </p>
-                  <p className="font-display text-lg font-black tabular-nums leading-none">{fmt(totalVarActual)}</p>
-                  <p className="text-[11px] text-muted-foreground tabular-nums">de {fmt(totalVarPlanned)}</p>
-                </div>
+              <div
+                className="h-1 overflow-hidden rounded-full bg-muted"
+                role="progressbar"
+                aria-label="Renda usada"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={rendaUsadaPct}
+              >
+                <div
+                  className={cn("h-full rounded-full transition-all duration-500", progressTone)}
+                  style={{ width: `${salary > 0 ? Math.min(100, (totalActual / salary) * 100) : 0}%` }}
+                />
               </div>
-            </section>
+            </div>
+          </div>
 
+          <div className={cn(PAGE_CONTENT, "space-y-3 pt-3")}>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               <Button onClick={openNewGroup} className="min-h-11">
                 <FolderPlus className="h-4 w-4" />
@@ -824,11 +815,32 @@ function PlanejamentoContent({ userId }: { userId: string }) {
                 Gerar PDF
               </Button>
             </div>
+
+            <div className="grid grid-cols-2 rounded-xl border bg-card py-2.5 text-xs">
+              <div className="space-y-0.5 px-3">
+                <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-blue-500">
+                  Fixos
+                  <HelpTip label="fixos">
+                    Soma do que você já gastou (valor real) nos itens fixos. O &quot;de R$&quot; é o planejado.
+                  </HelpTip>
+                </p>
+                <p className="font-display text-sm font-black tabular-nums">{fmt(totalFixoActual)}</p>
+                <p className="text-[11px] text-muted-foreground tabular-nums">de {fmt(totalFixoPlanned)}</p>
+              </div>
+              <div className="space-y-0.5 border-l border-border px-3">
+                <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-orange-400">
+                  Variáveis
+                  <HelpTip label="variáveis">
+                    Soma do que você já gastou (valor real) nos itens variáveis. O &quot;de R$&quot; é o planejado.
+                  </HelpTip>
+                </p>
+                <p className="font-display text-sm font-black tabular-nums">{fmt(totalVarActual)}</p>
+                <p className="text-[11px] text-muted-foreground tabular-nums">de {fmt(totalVarPlanned)}</p>
+              </div>
+            </div>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            <div className={cn(PAGE_CONTENT)}>{groupsList(false)}</div>
-          </div>
+          <div className={cn(PAGE_CONTENT)}>{groupsList(false)}</div>
         </div>
 
         {/* ── DESKTOP: resumo à esquerda + grupos wide ────────────────────────── */}
@@ -969,6 +981,15 @@ function PlanejamentoContent({ userId }: { userId: string }) {
         group={shareGroup}
         monthLabel={monthLabel}
         onOpenChange={(open) => { if (!open) setShareGroupId(null); }}
+      />
+
+      <EditActualDialog item={actualItem} onClose={() => setActualItem(null)} onSave={updateActual} />
+      <ItemActionsDialog
+        item={actionsItem}
+        onClose={() => setActionsItem(null)}
+        onEdit={(item) => { setActionsItem(null); openEditItem(item); }}
+        onEditActual={(item) => { setActionsItem(null); setActualItem(item); }}
+        onDelete={(item) => { setActionsItem(null); openDeleteItem(item); }}
       />
 
       {/* ── Dialog: Renda do mês ─────────────────────────────────────────────── */}
