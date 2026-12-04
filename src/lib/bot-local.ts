@@ -49,6 +49,10 @@ export function matchLocalPortfolio(question: string, ctx: LocalPortfolio): Loca
   const alteracao = matchPedidoAlteracao(t);
   if (alteracao) return alteracao;
 
+  if (/^(?:oi |ola )?(?:como (?:esta|ta|anda|vai) (?:a |o |as |os )?(?:minha |meu |minhas |meus )?(?:carteira|investimentos?)|(?:me )?(?:mostra|mostre|abre|abrir|ver|veja) (?:a |o )?(?:minha |meu )?(?:carteira|investimentos?))(?: (?:hoje|agora|no momento))?\??$/.test(t)) {
+    return { kind: "intent", intent: "visao" };
+  }
+
   if (/bolsa (esta|ta) negativ|por ?que .*bolsa|resultado (em )?bolsa|prejuizo (na |em )?bolsa/.test(t)) {
     if (typeof ctx.bolsaResultado === "number") {
       const sinal = ctx.bolsaResultado < 0 ? "negativo" : ctx.bolsaResultado > 0 ? "positivo" : "zerado";

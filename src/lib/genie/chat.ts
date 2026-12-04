@@ -16,6 +16,8 @@ const TOPICS: [ChatTopic, RegExp][] = [
   ["ack", /^(?:ok|okay|certo|entendi|entendido|beleza|blz|show|top|legal|massa|interessante|bacana|otimo|otima|perfeito|joia|tranquilo|de boa|faz sentido|uau|nossa|caramba|que legal|que bom|boa|hum+|hm+|ah+|aham|ata|ah ta|saquei|ta bom|ta|ta certo|sim|nao|pode ser|isso|exato|verdade|imagino|serio|que interessante|muito interessante|bem interessante|show de bola|maravilha|massa demais)$/],
 ];
 
+const GREETING_PREFIX = /^(?:oi+|ola|opa|e ai|eai|eae|salve|hey|hello|hi|bom dia|boa tarde|boa noite|fala|alo)(?: (?:genio|muvo|muvo genio))?\s+/;
+
 /** Conversa simples ("oi", "interessante", "obrigado"), respondida no próprio aparelho. */
 export function chatTopic(input: string): ChatTopic | null {
   const t = normalize(input)
@@ -24,7 +26,12 @@ export function chatTopic(input: string): ChatTopic | null {
     .replace(/\s+/g, " ")
     .trim();
   if (!t || /\d/.test(t) || t.split(" ").length > 7) return null;
-  return TOPICS.find(([, re]) => re.test(t))?.[0] ?? null;
+  const direct = TOPICS.find(([, re]) => re.test(t))?.[0];
+  if (direct) return direct;
+  // "oi testando", "bom dia tudo bem?": a saudação na frente não muda o assunto do resto.
+  const rest = t.replace(GREETING_PREFIX, "").trim();
+  if (rest && rest !== t) return TOPICS.find(([, re]) => re.test(rest))?.[0] ?? null;
+  return null;
 }
 
 const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];

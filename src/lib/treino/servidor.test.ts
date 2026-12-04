@@ -88,6 +88,62 @@ describe("rota do app nativo (/api/bot/chat)", () => {
   });
 });
 
+describe("rota do app nativo: conversa e visão da carteira", () => {
+  it("saudações e small talk têm resposta local, sem cair na ajuda", async () => {
+    const respostas: Record<string, RegExp> = {
+      oi: /assistente de investimentos/,
+      "oi testando": /Estou funcionando/,
+      "bom dia": /assistente de investimentos/,
+      "bom dia tudo bem?": /Tudo ótimo/,
+      "ola muvo": /assistente de investimentos/,
+      "oi, teste": /Estou funcionando/,
+      "boa tarde obrigado": /assistente de investimentos|Por nada/,
+      testando: /Estou funcionando/,
+      "e ai, tudo certo?": /Tudo ótimo/,
+    };
+    for (const [fala, esperado] of Object.entries(respostas)) {
+      const t = await new SessaoServidor().falar(fala);
+      expect(t.rota, fala).toBe("local");
+      expect(t.bot, fala).toMatch(esperado);
+    }
+  });
+
+  it("variações de 'visão da carteira' abrem a visão (visual, panorama, como está)", async () => {
+    for (const fala of [
+      "visual da carteira",
+      "visão da carteira",
+      "visao da carteira",
+      "resumo da carteira",
+      "como está minha carteira?",
+      "como ta a carteira",
+      "mostra minha carteira",
+      "quero ver a carteira",
+      "panorama da carteira",
+      "situação da minha carteira",
+      "balanço dos investimentos",
+      "minha carteira",
+    ]) {
+      const t = await new SessaoServidor().falar(fala);
+      expect(t.rota, fala).toBe("tela:visao");
+    }
+  });
+
+  it("o fallback sugere exemplos úteis e varia entre frases, sem mudar para a mesma frase", async () => {
+    const falas = ["blablabla xyz", "qual a capital da França amanhã", "zzzz qqq www", "pergunta aleatória sobre nada"];
+    const textos = new Set<string>();
+    for (const fala of falas) {
+      const t = await new SessaoServidor().falar(fala);
+      expect(t.rota, fala).toBe("sem_resposta");
+      expect(t.bot, fala).toMatch(/Não entendi bem|ainda não sei|Não achei/);
+      expect((t.bot.match(/^- /gm) ?? []).length, fala).toBe(3);
+      expect(t.bot, fala).not.toMatch(/^Posso ajudar sem inteligência artificial/);
+      expect((await new SessaoServidor().falar(fala)).bot).toBe(t.bot);
+      textos.add(t.bot);
+    }
+    expect(textos.size).toBeGreaterThan(1);
+  });
+});
+
 describe("mesmas falas no site e no PWA", () => {
   it("venda de ticker da carteira traz o botão", () => {
     const t = new SessaoInvestidor().falar("vende minha ITUB4");

@@ -45,8 +45,9 @@ export function keywordIntent(raw: string): Intent | null {
     return "rebal";
   }
   // "Quero a visão completa da carteira", "quero ver a visão da carteira": o pedido pode começar com qualquer verbo.
-  if (/\bvisao\b/.test(t) && /carteira/.test(t)) return "visao";
-  if (/^(visao|resumo|diagnostico|score|minha carteira)/.test(t)) return "visao";
+  if (/\b(?:visao|visual|panorama|situacao|status|balanco|retrato|raio ?x|resumao|geral)\b/.test(t) && /carteira|investimentos/.test(t)) return "visao";
+  if (/\b(?:como (?:esta|ta|anda|vai)|mostra|mostre|ver|veja|abre|abrir|me (?:mostra|mostre|da))\b.{0,16}\b(?:carteira|investimentos)\b/.test(t)) return "visao";
+  if (/^(visao|visual|resumo|diagnostico|score|minha carteira|panorama)/.test(t)) return "visao";
   // Reserva, Turbo, caixinhas, saldo, renda e bolsa: a visão da carteira mostra tudo isso com os números.
   if (
     /reserva|emergencia|turbo|caixinha|saldo|patrimonio|renda passiva|quanto (eu )?(recebo|tenho)|proventos|dividend|bolsa|minhas acoes|meus fiis/.test(t) &&

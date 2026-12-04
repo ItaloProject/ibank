@@ -12,13 +12,31 @@ export type LocalReply = { text: string; answered: boolean };
 /** Pergunta sobre a carteira da pessoa: não vai para a memória de pesquisas gerais. */
 const PESSOAL = /\b(?:minha|meu|meus|minhas|tenho|carteira|aportei|investi)\b/i;
 
-const AJUDA = `Posso ajudar sem inteligência artificial. Pergunte:
+const AJUDA_EXEMPLOS = [
+  "**Um termo**: \"o que é CDB?\", \"explica FGC\", \"diferença entre CDB e LCI\".",
+  "**Uma conta de rendimento**: \"quanto rendem 4 mil com 100% CDI em 30 dias?\"",
+  "**A sua carteira**: \"visão da carteira\", \"quanto tenho em ações?\", \"o que fazer agora?\".",
+  "**Sua meta de renda**: \"quanto falta para a minha meta?\", \"como a meta é calculada?\".",
+  "**Dúvidas comuns**: \"isso é golpe?\", \"dá para viver de renda?\", \"qual a Selic hoje?\".",
+  "**Onde aportar**: \"onde investir este mês?\", \"rebalancear a carteira\".",
+  "**Avisos e proventos**: \"tenho algum aviso?\", \"quanto recebo de renda passiva?\".",
+];
 
-- **Um termo** (CDB, CDI, FII, Tesouro…): explico em linguagem simples.
-- **Uma conta de rendimento**: "quanto rendem 4 mil com 100% CDI em 30 dias?"
-- **Uma pergunta geral** que o Muvo já aprendeu numa pesquisa anterior.
+const AJUDA_ABERTURAS = [
+  "Não entendi bem essa. Veja o que eu sei responder sem inteligência artificial:",
+  "Essa eu ainda não sei responder. Tente algo como:",
+  "Não achei uma resposta para isso. Posso ajudar com:",
+];
 
-Para os números da sua carteira, use as telas Investir e Metas.`;
+/** Ajuda de fallback: abertura e exemplos variam de uma mensagem para outra, mas são estáveis para a mesma frase. */
+export function ajuda(pergunta: string): string {
+  let h = 0;
+  for (const c of pergunta) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const exemplos = [0, 1, 2].map((k) => AJUDA_EXEMPLOS[(h + k * 3) % AJUDA_EXEMPLOS.length]);
+  const unicos = [...new Set(exemplos)];
+  for (const e of AJUDA_EXEMPLOS) if (unicos.length < 3 && !unicos.includes(e)) unicos.push(e);
+  return `${AJUDA_ABERTURAS[h % AJUDA_ABERTURAS.length]}\n\n${unicos.map((e) => `- ${e}`).join("\n")}`;
+}
 
 /**
  * Resposta do assistente só com o que o Muvo já sabe fazer localmente, sem modelo de linguagem:
@@ -66,5 +84,5 @@ export async function localBotReply(messages: LocalMessage[], cdi: number, rates
     }
   }
 
-  return { text: AJUDA, answered: false };
+  return { text: ajuda(last), answered: false };
 }

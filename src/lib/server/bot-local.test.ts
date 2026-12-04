@@ -38,7 +38,8 @@ describe("localBotReply (sem inteligência artificial)", () => {
   it("cai na ajuda quando não sabe responder", async () => {
     const r = await localBotReply([user("devo vender minhas ações da Petrobras amanhã?")], 13.65);
     expect(r.answered).toBe(false);
-    expect(r.text).toContain("Posso ajudar sem inteligência artificial");
+    expect(r.text).toMatch(/Não entendi bem|ainda não sei|Não achei/);
+    expect(r.text).toMatch(/- \*\*/);
   });
 
   it("não aponta tela para pergunta de compra ou venda", async () => {
