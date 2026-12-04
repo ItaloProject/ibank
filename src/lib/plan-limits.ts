@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import sql from "@/lib/db";
-import { entitlementsFor, freeLimitMessage, type PlanLimits } from "@/lib/plans";
+import { entitlementsFor, freeLimitMessage, upgradeMessage, type PaidFeature, type PlanEntitlements, type PlanLimits } from "@/lib/plans";
 import { testeAtivo } from "@/lib/trial";
 
 async function loadUserPlan(userId: string) {
@@ -42,20 +42,21 @@ export async function enforcePlanLimit(
   return null;
 }
 
-export async function requirePaidFeature(
+/** Libera o recurso e devolve os direitos do plano (com as cotas), ou responde 402 com UPGRADE_REQUIRED. */
+export async function checkPaidFeature(
   userId: string,
-  feature: "bot" | "marketAi" | "impostos",
-): Promise<NextResponse | null> {
+  feature: PaidFeature,
+): Promise<{ ent: PlanEntitlements } | NextResponse> {
   const ent = await loadUserPlan(userId);
   if (!ent) return NextResponse.json({ error: "Usuário não encontrado" }, { status: 404 });
-  if (ent[feature]) return null;
-  const labels = {
-    bot: "O MUVO Bot está disponível no plano Completo.",
-    marketAi: "Pesquisa de mercado com IA está disponível nos planos pagos.",
-    impostos: "O módulo de Imposto de Renda está disponível nos planos pagos.",
-  };
+  if (ent[feature]) return { ent };
   return NextResponse.json(
-    { error: labels[feature], code: "UPGRADE_REQUIRED", plan: ent.plan },
+    { error: upgradeMessage(feature), code: "UPGRADE_REQUIRED", plan: ent.plan },
     { status: 402 },
   );
+}
+
+export async function requirePaidFeature(userId: string, feature: PaidFeature): Promise<NextResponse | null> {
+  const gate = await checkPaidFeature(userId, feature);
+  return gate instanceof NextResponse ? gate : null;
 }

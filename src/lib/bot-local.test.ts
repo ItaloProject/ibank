@@ -80,4 +80,19 @@ describe("matchLocalPortfolio", () => {
     expect(poup?.kind).toBe("text");
     if (poup?.kind === "text") expect(poup.text).toMatch(/Não use poupança/i);
   });
+
+  it("recusa ordem de movimentar dinheiro e explica o que o Muvo faz", () => {
+    for (const q of ["compra 100 ações de ITUB4 pra mim", "resgata tudo do meu CDB", "transfere 500 reais da caixinha turbo pra minha reserva", "quero vender meus FIIs", "por favor aplica 1000 no tesouro"]) {
+      const r = matchLocalPortfolio(q, ctx);
+      expect(r?.kind, q).toBe("text");
+      if (r?.kind === "text") expect(r.text).toMatch(/não movimento o seu dinheiro/);
+    }
+  });
+
+  it("não confunde pergunta sobre venda ou resgate com ordem", () => {
+    for (const q of ["venda de FII paga imposto?", "resgate do CDB tem IR?", "devo vender VALE3 agora?"]) {
+      const r = matchLocalPortfolio(q, ctx);
+      if (r?.kind === "text") expect(r.text, q).not.toMatch(/não movimento o seu dinheiro/);
+    }
+  });
 });

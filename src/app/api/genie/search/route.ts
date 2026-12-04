@@ -1,17 +1,20 @@
 import { NextResponse } from "next/server";
 import { requireUserId } from "@/lib/auth";
 import { consumeDailyQuota } from "@/lib/bot-schema";
+import { redactPii } from "@/lib/ai/pii";
 import { buildSearchQuery } from "@/lib/genie/chat";
 import { canLearn } from "@/lib/genie/knowledge";
-import { requirePaidFeature } from "@/lib/plan-limits";
+import { checkPaidFeature } from "@/lib/plan-limits";
 import { learnAnswer, recall, type Source } from "@/lib/server/genie-knowledge";
 
 export const dynamic = "force-dynamic";
 
 type Result = { answer: string; sources: Source[]; id: number | null; learned: boolean };
 
-/** A cota gratuita do Tavily é de 1.000 buscas por mês: 30 por dia no total cabem nela com folga. */
-const PER_USER = 10;
+/**
+ * A cota gratuita do Tavily é de 1.000 buscas por mês: 30 por dia no total cabem nela com folga.
+ * O teto por usuário vem do plano (`quotas.marketSearchesPerDay`).
+ */
 const TOTAL = 30;
 const DAY = 24 * 60 * 60 * 1000;
 /** Perguntas que não vão para a memória (com números, por exemplo) ficam aqui por um dia. */
@@ -20,18 +23,18 @@ const cache = new Map<string, { at: number; data: Result }>();
 /**
  * Resposta para perguntas gerais que o Muvo Gênio não sabe sozinho.
  * Primeiro procura no que já aprendeu; se não souber, pesquisa a Visão geral na web e aprende a resposta.
- * Só o texto da pergunta sai do Muvo: nenhum valor do planejamento vai para a busca.
+ * Só o texto da pergunta sai do Muvo, já sem dados pessoais (`redactPii`): nenhum valor do planejamento vai para a busca.
  * `fresh` ignora a memória, para quando a resposta aprendida não ajudou.
  */
 export async function POST(request: Request) {
   const auth = await requireUserId();
   if (auth instanceof NextResponse) return auth;
 
-  const gate = await requirePaidFeature(auth.userId, "marketAi");
-  if (gate) return gate;
+  const gate = await checkPaidFeature(auth.userId, "marketAi");
+  if (gate instanceof NextResponse) return gate;
 
   const body = (await request.json().catch(() => null)) as { text?: unknown; context?: unknown; fresh?: unknown; memoryOnly?: unknown } | null;
-  const query = buildSearchQuery(typeof body?.text === "string" ? body.text : "", typeof body?.context === "string" ? body.context : null);
+  const query = redactPii(buildSearchQuery(typeof body?.text === "string" ? body.text : "", typeof body?.context === "string" ? body.context : null));
   if (!query) return NextResponse.json({ error: "Pergunta vazia." }, { status: 400 });
   const fresh = body?.fresh === true;
 
@@ -49,7 +52,7 @@ export async function POST(request: Request) {
   const hit = cache.get(cacheKey);
   if (!fresh && hit && Date.now() - hit.at < DAY) return NextResponse.json(hit.data);
 
-  if (!(await consumeDailyQuota(auth.userId, "search", PER_USER, TOTAL))) {
+  if (!(await consumeDailyQuota(auth.userId, "search", gate.ent.quotas.marketSearchesPerDay, TOTAL))) {
     return NextResponse.json({ error: "A pesquisa na web chegou ao limite de hoje." }, { status: 429 });
   }
 

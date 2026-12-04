@@ -82,3 +82,6 @@ export function detectIntent(raw: string): Intent {
   if (QUESTION.test(t) && !TEMPLATE_QUESTION.test(t)) return "help";
   return keywordIntent(t) ?? "help";
 }
+
+/** Pergunta que pode falar da carteira da pessoa: só nesses casos o servidor carrega o snapshot. */
+export const SOBRE_CARTEIRA = /\b(minha|meu|minhas|meus|tenho|quanto|carteira|renda|reserva|turbo|caixinha|saldo|bolsa|fiis?|acoes|patrimonio|aviso|alerta|meta|rebalanc|aporte|onde|visao|resumo|score|proventos?|dividend\w*|prejuizo|resultado|vender|fazer|proxima|comeco|ajuda|fixa|prefixad)\b|\b[a-z]{4}\d{1,2}\b/;

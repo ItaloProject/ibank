@@ -70,7 +70,7 @@ export default function ImpostosPage() {
   if (sohGratis) {
     return (
       <PageShell>
-        <PageHeader title="Imposto de Renda" description="Disponível nos planos pagos" width="medium" />
+        <PageHeader title="Imposto de Renda" description="Disponível nos planos Assinante e Completo" width="medium" />
         <PageBody width="medium">
           <div className="rounded-2xl border bg-card p-6 text-center space-y-3">
             <Receipt className="h-8 w-8 text-muted-foreground/40 mx-auto" />

@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import sql from "@/lib/db";
 import { requireUserId } from "@/lib/auth";
-import { entitlementsFor } from "@/lib/plans";
+import { entitlementsFor, upgradeMessage, type PlanQuotas } from "@/lib/plans";
 import { ensureSubscriptionColumns, isSubscriptionActive } from "@/lib/subscription";
 import { testeAtivo } from "@/lib/trial";
 
-/** Usuário logado, com assinatura ativa e o assistente liberado. */
-export async function requireBotUser(): Promise<{ userId: string } | NextResponse> {
+/** Usuário logado, com assinatura ativa e o assistente liberado; devolve também as cotas diárias do plano. */
+export async function requireBotUser(): Promise<{ userId: string; quotas: PlanQuotas } | NextResponse> {
   const auth = await requireUserId();
   if (auth instanceof NextResponse) return auth;
   await ensureSubscriptionColumns();
@@ -26,9 +26,9 @@ export async function requireBotUser(): Promise<{ userId: string } | NextRespons
   });
   if (!ent.bot) {
     return NextResponse.json(
-      { error: "O MUVO Bot está disponível no plano Completo.", code: "UPGRADE_REQUIRED" },
+      { error: upgradeMessage("bot"), code: "UPGRADE_REQUIRED" },
       { status: 403 },
     );
   }
-  return auth;
+  return { userId: auth.userId, quotas: ent.quotas };
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { consumeDailyQuota, recordBotFeedback } from "@/lib/bot-schema";
 import { feedbackText, looksUnanswered } from "@/lib/bot-feedback";
-import { detectIntent, keywordIntent, type Intent } from "@/lib/bot-intent";
+import { detectIntent, keywordIntent, SOBRE_CARTEIRA, type Intent } from "@/lib/bot-intent";
 import { msgToMarkdown } from "@/lib/bot-markdown";
 import { requireBotUser } from "@/lib/server/bot-auth";
 import { localBotReply, type LocalMessage } from "@/lib/server/bot-local";
@@ -15,7 +15,6 @@ import { limitar } from "@/lib/rate-limit";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const DAILY_LIMIT = 60;
 const MAX_TURNS = 12;
 
 function norm(raw: string): string {
@@ -53,8 +52,9 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const messages = parseMessages(body);
   if (!messages) return NextResponse.json({ error: "Mensagem inválida." }, { status: 400 });
-  if (!(await consumeDailyQuota(auth.userId, "chat", DAILY_LIMIT))) {
-    return NextResponse.json({ error: `Você chegou ao limite de ${DAILY_LIMIT} perguntas por dia. Volte amanhã.` }, { status: 429 });
+  const dailyLimit = auth.quotas.botMessagesPerDay;
+  if (!(await consumeDailyQuota(auth.userId, "chat", dailyLimit))) {
+    return NextResponse.json({ error: `Você chegou ao limite de ${dailyLimit} perguntas por dia. Volte amanhã.` }, { status: 429 });
   }
 
   const pergunta0 = messages[messages.length - 1].content;

@@ -91,7 +91,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Existe versão gratuita?",
-    a: "Sim. Depois do teste, você pode ficar no Muvo Grátis para sempre: planejamento e investimentos básicos, com limites. Bot com IA, pesquisa de mercado e IR detalhado ficam nos planos pagos.",
+    a: "Sim. Depois do teste, você pode ficar no Muvo Grátis para sempre: planejamento e investimentos básicos, com limites. O Assistente Muvo e a pesquisa de mercado ficam no plano Completo; o IR detalhado, nos planos Assinante e Completo.",
   },
   {
     q: "Meus dados ficam seguros?",

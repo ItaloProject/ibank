@@ -1,3 +1,5 @@
+import { redactPii } from "@/lib/ai/pii";
+
 /** "genio": pedido que o Muvo Gênio do Planejamento não entendeu. */
 export type FeedbackKind = "up" | "down" | "sem_resposta" | "genio";
 
@@ -5,9 +7,9 @@ export const FEEDBACK_KINDS: FeedbackKind[] = ["up", "down", "sem_resposta"];
 
 const MAX_TEXT = 2000;
 
-/** Normaliza o texto salvo: sem espaços extras e com tamanho limitado. */
+/** Normaliza o texto salvo: sem espaços extras, sem dados pessoais (CPF, e-mail, telefone...) e com tamanho limitado. */
 export function feedbackText(raw: unknown): string {
-  return typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, MAX_TEXT) : "";
+  return typeof raw === "string" ? redactPii(raw.replace(/\s+/g, " ").trim()).slice(0, MAX_TEXT) : "";
 }
 
 const UNANSWERED = [
