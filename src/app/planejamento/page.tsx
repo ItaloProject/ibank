@@ -562,6 +562,15 @@ function PlanejamentoContent({ userId }: { userId: string }) {
   }
   const allCollapsed = groups.length > 0 && groups.every(g => collapsed.has(g.id));
 
+  // Como no app: sem preferência salva e com muitos itens, o mês abre com os grupos recolhidos.
+  const autoCollapsedRef = useRef(false);
+  useEffect(() => {
+    if (autoCollapsedRef.current || loading || groups.length === 0 || items.length < 8) return;
+    autoCollapsedRef.current = true;
+    try { if (localStorage.getItem(COLLAPSED_KEY)) return; } catch { /* sem storage */ }
+    setCollapsed(new Set(groups.map((g) => g.id)));
+  }, [loading, groups, items.length]);
+
   function setAllCollapsed(value: boolean) {
     const next = value ? new Set(groups.map(g => g.id)) : new Set<string>();
     setCollapsed(next);
@@ -621,11 +630,11 @@ function PlanejamentoContent({ userId }: { userId: string }) {
       </motion.div>
     ) : (
       <div className={cn("space-y-3", desktop ? "pb-10" : "pt-2 pb-24")}>
-        <div className="flex items-end justify-between gap-2">
+        <div className={cn("flex justify-between gap-2", desktop ? "items-end" : "items-center")}>
           <div className="min-w-0 space-y-1">
             <p className="text-[10px] font-black uppercase tracking-[0.18em] text-foreground/55">
               {groups.length} {groups.length === 1 ? "grupo" : "grupos"}
-              {doneCount > 0 && (
+              {desktop && doneCount > 0 && (
                 <span className="text-emerald-600 dark:text-emerald-400">
                   {" · "}{doneCount === groups.length ? "todos feitos" : `${doneCount} ${doneCount === 1 ? "feito" : "feitos"}`}
                 </span>
@@ -650,7 +659,12 @@ function PlanejamentoContent({ userId }: { userId: string }) {
           <button
             type="button"
             onClick={() => setAllCollapsed(!allCollapsed)}
-            className="min-h-9 rounded-lg px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            className={cn(
+              "rounded-lg transition-colors hover:bg-muted",
+              desktop
+                ? "min-h-9 px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                : "-mr-2 min-h-10 px-2 text-sm font-semibold text-foreground",
+            )}
           >
             {allCollapsed ? "Expandir todos" : "Recolher todos"}
           </button>
@@ -670,7 +684,7 @@ function PlanejamentoContent({ userId }: { userId: string }) {
               : "mx-auto flex max-w-2xl flex-col gap-3",
           )}
         >
-          {orderedGroups.map((group) => (
+          {(desktop ? orderedGroups : groups).map((group) => (
             <motion.div
               key={group.id}
               layout={prefersReduced ? false : "position"}
@@ -749,19 +763,19 @@ function PlanejamentoContent({ userId }: { userId: string }) {
                   className="min-w-0 space-y-1 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
                 >
                   <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Renda</span>
-                  <span className={cn("block whitespace-nowrap text-sm font-bold tabular-nums", salary > 0 ? "text-foreground" : "text-muted-foreground/50")}>
+                  <span className={cn("block whitespace-nowrap text-base font-bold tabular-nums", salary > 0 ? "text-foreground" : "text-muted-foreground/50")}>
                     {salary > 0 ? fmt(salary) : "—"}
                   </span>
                 </button>
                 <div className="min-w-0 space-y-1 text-center">
                   <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Gastos</span>
-                  <span className="block whitespace-nowrap text-sm font-bold tabular-nums">{fmt(totalActual)}</span>
+                  <span className="block whitespace-nowrap text-base font-bold tabular-nums">{fmt(totalActual)}</span>
                 </div>
                 <div className="min-w-0 space-y-1 text-right">
                   <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Sobra</span>
                   <span
                     className={cn(
-                      "block whitespace-nowrap text-sm font-bold tabular-nums",
+                      "block whitespace-nowrap text-base font-bold tabular-nums",
                       salary <= 0
                         ? "text-muted-foreground/50"
                         : sobra >= 0

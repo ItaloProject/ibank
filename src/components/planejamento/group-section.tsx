@@ -68,7 +68,7 @@ export function GroupSection({
 
   return (
     <section aria-label={group.name} className="overflow-hidden rounded-xl border bg-card">
-      <div className="flex items-center gap-1 py-2 pl-1 pr-2 md:hidden">
+      <div className="flex items-center gap-1 py-2.5 pl-1 pr-2.5 md:hidden">
         <button
           type="button"
           onClick={onToggle}
@@ -85,17 +85,17 @@ export function GroupSection({
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2">
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: group.color }} aria-hidden="true" />
-              <span className={cn("truncate text-[11px] font-black uppercase tracking-[0.18em]", done && "text-muted-foreground")}>
+              <span className={cn("truncate text-[13px] font-black uppercase tracking-[0.18em]", done && "text-muted-foreground")}>
                 {group.name}
               </span>
             </span>
-            <span className="mt-1 block truncate text-[11px] tabular-nums text-muted-foreground">
+            <span className="mt-1 block truncate text-[13px] tabular-nums text-muted-foreground">
               {planned > 0 ? `planejado ${fmt(planned)} · ` : ""}{items.length} {items.length === 1 ? "item" : "itens"}
             </span>
           </span>
           <span className="shrink-0 pl-2 pr-1 text-right">
-            <span className="block whitespace-nowrap text-sm font-black tabular-nums">{fmt(actual)}</span>
-            <span className={cn("block text-[11px]", done ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
+            <span className="block whitespace-nowrap text-base font-black tabular-nums">{fmt(actual)}</span>
+            <span className={cn("block text-[13px]", done ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
               {done ? "concluído" : "gasto"}
             </span>
           </span>
@@ -104,7 +104,7 @@ export function GroupSection({
           type="button"
           onClick={onAddItem}
           aria-label={`Adicionar item em ${group.name}`}
-          className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-[10px] border px-2.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
+          className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-[10px] border px-3 text-[13px] font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           Item

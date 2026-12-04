@@ -406,7 +406,10 @@ function ParcelamentosContent({ userId }: { userId: string }) {
     return (
       <>
         <section className="space-y-2.5" aria-labelledby={`plans-active${sufixo}`}>
-          <h2 id={`plans-active${sufixo}`} className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground px-0.5">
+          <h2
+            id={`plans-active${sufixo}`}
+            className={cn("text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground px-0.5", !desktop && done.length === 0 && "sr-only")}
+          >
             Em andamento ({active.length})
           </h2>
           {active.length > 0 ? (
@@ -446,9 +449,9 @@ function ParcelamentosContent({ userId }: { userId: string }) {
     <PageShell>
       {/* ── MOBILE / PWA: mesmo layout do app Android ──────────────────────── */}
       <div className="md:hidden">
-        <PageHeader title="Parcelamentos" description="Compras parceladas em andamento" />
+        <PageHeader title="Parcelamentos" bordered={false} />
 
-        <PageBody>
+        <PageBody className="pt-1">
           {plans.length > 0 && (
             <div className="rounded-xl border bg-card px-4 py-4">
               <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">Em aberto</p>
@@ -456,7 +459,7 @@ function ParcelamentosContent({ userId }: { userId: string }) {
               <p className="mt-2 text-xs text-muted-foreground">
                 {active.length === 0
                   ? "Todos quitados"
-                  : `${active.length} ${active.length === 1 ? "ativo" : "ativos"} · ${plans.length} no total · ${fmt(parcelasMesAtual)} por mês`}
+                  : `${active.length} ${active.length === 1 ? "ativo" : "ativos"} · ${plans.length} no total`}
               </p>
             </div>
           )}
@@ -827,8 +830,8 @@ function PlanCard({
       <div className="space-y-3.5 px-4 py-3.5">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
-            <h3 className="line-clamp-2 break-words text-base font-bold leading-snug">{plan.description}</h3>
-            <p className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
+            <h3 className="line-clamp-2 break-words text-base font-semibold leading-snug">{plan.description}</h3>
+            <p className="mt-0.5 text-[13px] tabular-nums text-muted-foreground">
               {fmt(plan.total_amount)} · {plan.installments}x de {fmt(perParcela)}
             </p>
           </div>
@@ -843,7 +846,7 @@ function PlanCard({
         </div>
 
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 text-[13px] tabular-nums text-muted-foreground">
             <span aria-live="polite">{plan.paid_installments} de {plan.installments} pagas</span>
             <span className={isDone ? "font-semibold text-emerald-600 dark:text-emerald-400" : undefined}>
               {isDone ? "Quitado" : `faltam ${remaining}`}
@@ -901,14 +904,14 @@ function PlanCard({
 
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <div className="shrink-0">
-            <p className="whitespace-nowrap text-[10px] leading-none text-muted-foreground">Por parcela</p>
-            <p className="mt-1 whitespace-nowrap font-display text-sm font-black tabular-nums leading-none">{fmt(perParcela)}</p>
+            <p className="whitespace-nowrap text-[13px] leading-none text-muted-foreground">Por parcela</p>
+            <p className="mt-1.5 whitespace-nowrap text-base font-bold tabular-nums leading-none">{fmt(perParcela)}</p>
           </div>
           {plan.paid_installments > 0 && (
             <button
               type="button"
               onClick={() => onPay(plan, -1)}
-              className="-mr-2 min-h-10 min-w-0 max-w-full truncate rounded-lg px-2 text-[11px] font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="-mr-2 min-h-10 min-w-0 max-w-full truncate rounded-lg px-2 text-[13px] font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Desfazer {ultimaPaga ?? "último"}
             </button>
@@ -918,7 +921,7 @@ function PlanCard({
         <button
           type="button"
           onClick={() => onLink(plan)}
-          className="-ml-1 flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-1 text-[11px] font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="-ml-1 flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-1 text-[13px] font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className={cn("min-w-0 truncate", group ? "text-emerald-600 dark:text-emerald-400" : "text-foreground")}>
