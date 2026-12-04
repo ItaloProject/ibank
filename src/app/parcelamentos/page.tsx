@@ -2,18 +2,18 @@
 
 import { useEffect, useState, useCallback, type FormEvent } from "react";
 import { toast } from "sonner";
-import { Plus, Minus, Trash2, Layers, CheckCircle2, Circle, Pencil, Loader2 } from "lucide-react";
+import { Plus, Trash2, Layers, CheckCircle2, Pencil, Loader2, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { HelpTip } from "@/components/ui/help-tip";
 import { maskMoney, toMoneyMask } from "@/lib/money-mask";
 import { useUser } from "@/context/user-context";
 import { UserSelect } from "@/components/user-select";
 import { PageHeader, PageShell, PageBody } from "@/components/mobile";
-import { SplashScreen } from "@/components/splash-screen";
+import { parcelaLabel, registroDePagamentos, verMaisLabel } from "@/lib/parcelamentos";
+import { cn } from "@/lib/utils";
 
 interface Plan {
   id: string;
@@ -33,15 +33,6 @@ interface PlanGroup {
 }
 
 const NO_GROUP = "none";
-
-/** Grupo sugerido para parcelas novas: um de parcelas/fixos, se existir. */
-function suggestGroup(groups: PlanGroup[]): string {
-  for (const re of [/parcel/i, /fix/i, /compra/i]) {
-    const g = groups.find((x) => re.test(x.name));
-    if (g) return g.id;
-  }
-  return groups[0]?.id ?? NO_GROUP;
-}
 
 function fmt(v: number | string) {
   return Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -105,6 +96,12 @@ type FormErrors = Partial<Record<keyof FormState, string>>;
 
 const EMPTY_FORM: FormState = { description: "", total_amount: "", installments: "", paid_installments: "0", start_date: "", plan_group_id: NO_GROUP };
 
+function todayIso(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 function parseAmount(raw: string): number {
   const s = raw.trim();
   return parseFloat(s.includes(",") ? s.replace(/\./g, "").replace(",", ".") : s);
@@ -140,6 +137,7 @@ function ParcelamentosContent({ userId }: { userId: string }) {
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
+  const [linking, setLinking] = useState<Plan | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; label: string } | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -170,26 +168,21 @@ function ParcelamentosContent({ userId }: { userId: string }) {
 
   function openNew() {
     setEditingPlan(null);
-    // Planejamento fica desligado até o usuário optar — o create começa só com a compra.
-    setForm({ ...EMPTY_FORM });
+    // O Plano fica desligado até o usuário escolher um grupo; a data de início já vem preenchida.
+    setForm({ ...EMPTY_FORM, start_date: todayIso() });
     setErrors({});
     setOpen(true);
   }
 
-  function setPlanningEnabled(on: boolean) {
-    if (!on) {
-      setForm((prev) => ({ ...prev, plan_group_id: NO_GROUP }));
-      if (errors.start_date || errors.plan_group_id) {
-        setErrors((prev) => ({ ...prev, start_date: undefined, plan_group_id: undefined }));
-      }
-      return;
+  function chooseGroup(id: string) {
+    setForm((prev) => ({
+      ...prev,
+      plan_group_id: id,
+      start_date: id !== NO_GROUP && !prev.start_date ? todayIso() : prev.start_date,
+    }));
+    if (id === NO_GROUP && (errors.start_date || errors.plan_group_id)) {
+      setErrors((prev) => ({ ...prev, start_date: undefined, plan_group_id: undefined }));
     }
-    const id = suggestGroup(groups);
-    if (id === NO_GROUP) {
-      toast.error("Crie um grupo no Planejamento antes de lançar parcelas lá.");
-      return;
-    }
-    setField("plan_group_id", id);
   }
 
   function openEdit(plan: Plan) {
@@ -252,13 +245,36 @@ function ParcelamentosContent({ userId }: { userId: string }) {
   async function handlePay(plan: Plan, delta: number) {
     const next = Math.min(plan.installments, Math.max(0, plan.paid_installments + delta));
     if (next === plan.paid_installments) return;
+    const label = parcelaLabel(plan.start_date, delta > 0 ? plan.paid_installments : next);
     setPlans((prev) => prev.map((p) => (p.id === plan.id ? { ...p, paid_installments: next } : p)));
     try {
       const updated = await updatePaid(plan.id, next);
       setPlans((prev) => prev.map((p) => (p.id === plan.id ? updated : p)));
+      toast.success(delta > 0 ? `${label} pago` : `Pagamento de ${label} desfeito`);
     } catch {
       setPlans((prev) => prev.map((p) => (p.id === plan.id ? plan : p)));
       toast.error("Não foi possível atualizar a parcela.");
+    }
+  }
+
+  async function handleLink(plan: Plan, groupId: string | null, startDate: string | null) {
+    const body = {
+      description: plan.description,
+      total_amount: Number(plan.total_amount),
+      installments: plan.installments,
+      paid_installments: plan.paid_installments,
+      start_date: startDate,
+      plan_group_id: groupId,
+    };
+    setPlans((prev) => prev.map((p) => (p.id === plan.id ? { ...p, start_date: startDate, plan_group_id: groupId } : p)));
+    setLinking(null);
+    try {
+      const updated = await editPlan(plan.id, body);
+      setPlans((prev) => prev.map((p) => (p.id === plan.id ? updated : p)));
+      toast.success(groupId ? "Parcelamento vinculado ao Plano" : "Parcelamento removido do Plano");
+    } catch {
+      setPlans((prev) => prev.map((p) => (p.id === plan.id ? plan : p)));
+      toast.error("Não foi possível atualizar o vínculo com o Plano.");
     }
   }
 
@@ -335,7 +351,14 @@ function ParcelamentosContent({ userId }: { userId: string }) {
   const isFormOpen = open || !!editingPlan;
 
   if (loading) {
-    return <SplashScreen />;
+    return (
+      <PageShell>
+        <PageHeader title="Parcelamentos" description="Compras parceladas em andamento" />
+        <PageBody>
+          <p role="status" className="py-6 text-sm text-muted-foreground">Carregando…</p>
+        </PageBody>
+      </PageShell>
+    );
   }
 
   if (loadError) {
@@ -371,21 +394,16 @@ function ParcelamentosContent({ userId }: { userId: string }) {
 
       <PageBody>
 
-        {/* ── KPI summary ── */}
+        {/* ── Em aberto ── */}
         {plans.length > 0 && (
-          <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
-            <div className="min-w-0 rounded-xl bg-card border px-3 py-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground mb-1.5 leading-tight">Em aberto</p>
-              <p className="text-sm font-display font-black tabular-nums leading-none truncate">{fmt(totalEmAberto)}</p>
-            </div>
-            <div className="min-w-0 rounded-xl bg-card border px-3 py-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground mb-1.5 leading-tight">Parcela média</p>
-              <p className="text-sm font-display font-black tabular-nums leading-none truncate">{fmt(parcelasMesAtual)}</p>
-            </div>
-            <div className="rounded-xl bg-card border px-3 py-3 text-center">
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground mb-1.5 leading-tight">Ativos</p>
-              <p className="text-sm font-display font-black tabular-nums leading-none">{active.length}</p>
-            </div>
+          <div className="rounded-xl border bg-card px-4 py-4">
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">Em aberto</p>
+            <p className="mt-1.5 font-display text-3xl font-black tabular-nums leading-none">{fmt(totalEmAberto)}</p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {active.length === 0
+                ? "Todos quitados"
+                : `${active.length} ${active.length === 1 ? "ativo" : "ativos"} · ${plans.length} no total · ${fmt(parcelasMesAtual)} por mês`}
+            </p>
           </div>
         )}
 
@@ -411,9 +429,11 @@ function ParcelamentosContent({ userId }: { userId: string }) {
               Em andamento ({active.length})
             </h2>
             {active.length > 0 ? (
-              active.map((plan) => (
-                <PlanCard key={plan.id} plan={plan} group={groups.find((g) => g.id === plan.plan_group_id)} onPay={handlePay} onEdit={openEdit} />
-              ))
+              <div className="grid items-start gap-3 md:grid-cols-2">
+                {active.map((plan) => (
+                  <PlanCard key={plan.id} plan={plan} group={groups.find((g) => g.id === plan.plan_group_id)} onPay={handlePay} onEdit={openEdit} onLink={setLinking} />
+                ))}
+              </div>
             ) : (
               <div className="flex items-center gap-3 rounded-xl border bg-card px-4 py-4">
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" aria-hidden="true" />
@@ -432,9 +452,11 @@ function ParcelamentosContent({ userId }: { userId: string }) {
             <h2 id="plans-done" className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground px-0.5">
               Quitados ({done.length})
             </h2>
-            {done.map((plan) => (
-              <PlanCard key={plan.id} plan={plan} onPay={handlePay} onEdit={openEdit} />
-            ))}
+            <div className="grid items-start gap-3 md:grid-cols-2">
+              {done.map((plan) => (
+                <PlanCard key={plan.id} plan={plan} group={groups.find((g) => g.id === plan.plan_group_id)} onPay={handlePay} onEdit={openEdit} onLink={setLinking} />
+              ))}
+            </div>
           </section>
         )}
 
@@ -492,7 +514,7 @@ function ParcelamentosContent({ userId }: { userId: string }) {
               <Label htmlFor="plan-field-paid_installments" className="flex items-center gap-1.5">
                 Já pagas
                 <HelpTip label="parcelas já pagas">
-                  Quantas parcelas você já quitou. Serve para calcular quanto ainda falta. Depois use o + no card a cada nova parcela paga.
+                  Quantas parcelas você já quitou. Serve para calcular quanto ainda falta. Depois use "Marcar como pago" no card a cada nova parcela paga.
                 </HelpTip>
               </Label>
               <Input
@@ -512,72 +534,33 @@ function ParcelamentosContent({ userId }: { userId: string }) {
                 {fmt(parseAmount(form.total_amount) / Number(form.installments))} por parcela
               </p>
             )}
-            <div className="space-y-3 rounded-lg border border-border p-3">
-              <label className="flex cursor-pointer items-start gap-2.5">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-foreground"
-                  checked={form.plan_group_id !== NO_GROUP}
-                  onChange={(e) => setPlanningEnabled(e.target.checked)}
-                />
-                <span className="min-w-0">
-                  <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                    Aparecer no planejamento
-                    <HelpTip label="aparecer no planejamento">
-                      Em cada mês do parcelamento, a parcela entra sozinha como gasto fixo no grupo escolhido (ex.: 3/10). Assim você não digita de novo todo mês.
-                    </HelpTip>
-                  </span>
-                  <span className="block text-xs text-muted-foreground leading-snug">
-                    Opcional. Sem isso, o parcelamento só aparece nesta página.
-                  </span>
-                </span>
-              </label>
-              {form.plan_group_id !== NO_GROUP && (
-                <div className="space-y-3 border-t border-border pt-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="plan-field-start_date" className="flex items-center gap-1.5">
-                      1ª parcela em
-                      <HelpTip label="data da primeira parcela">
-                        Mês em que vence a primeira parcela (na fatura do cartão, em geral o mês seguinte à compra). Define quando termina e em quais meses entra no planejamento.
-                      </HelpTip>
-                    </Label>
-                    <Input
-                      id="plan-field-start_date"
-                      type="date"
-                      value={form.start_date}
-                      onChange={(e) => setField("start_date", e.target.value)}
-                      {...fieldA11y("start_date", errors)}
-                    />
-                    <FieldError field="start_date" errors={errors} />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="plan-field-plan_group_id">Grupo no planejamento</Label>
-                    <Select
-                      value={form.plan_group_id}
-                      onValueChange={(v) => {
-                        if (v === NO_GROUP) setPlanningEnabled(false);
-                        else setField("plan_group_id", v);
-                      }}
-                    >
-                      <SelectTrigger id="plan-field-plan_group_id">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {groups.map((g) => (
-                          <SelectItem key={g.id} value={g.id}>
-                            <span className="inline-flex items-center gap-2">
-                              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: g.color }} aria-hidden="true" />
-                              {g.name}
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground">Cada parcela entra no mês em que vence.</p>
-                  </div>
-                </div>
-              )}
+            <div className="space-y-1.5">
+              <Label htmlFor="plan-field-start_date" className="flex items-center gap-1.5">
+                1ª parcela em{form.plan_group_id === NO_GROUP && <span className="font-normal text-muted-foreground">(opcional)</span>}
+                <HelpTip label="data da primeira parcela">
+                  Mês em que vence a primeira parcela (na fatura do cartão, em geral o mês seguinte à compra). Define o mês de cada parcela no registro de pagamentos e, no Plano, quando termina e em quais meses entra.
+                </HelpTip>
+              </Label>
+              <Input
+                id="plan-field-start_date"
+                type="date"
+                value={form.start_date}
+                onChange={(e) => setField("start_date", e.target.value)}
+                {...fieldA11y("start_date", errors)}
+              />
+              <FieldError field="start_date" errors={errors} />
             </div>
+            {groups.length > 0 && (
+              <div className="space-y-1.5">
+                <Label className="flex items-center gap-1.5">
+                  Lançar no Plano
+                  <HelpTip label="lançar no plano">
+                    Em cada mês do parcelamento, a parcela entra sozinha como gasto fixo no grupo escolhido (ex.: 3/10). Assim você não digita de novo todo mês. Opcional.
+                  </HelpTip>
+                </Label>
+                <PlanGroupPicker groups={groups} value={form.plan_group_id} onChange={chooseGroup} />
+              </div>
+            )}
             <Button type="submit" className="w-full" disabled={saving}>
               {saving && <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />}
               {editingPlan ? "Salvar alterações" : "Adicionar"}
@@ -597,6 +580,9 @@ function ParcelamentosContent({ userId }: { userId: string }) {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* ── Dialog: lançar no Plano ── */}
+      <LinkPlanDialog plan={linking} groups={groups} onClose={() => setLinking(null)} onSave={handleLink} />
 
       {/* ── Dialog: confirmar exclusão ── */}
       <Dialog open={deleteConfirm !== null} onOpenChange={(open) => { if (!open) setDeleteConfirm(null); }}>
@@ -635,14 +621,6 @@ function FieldError({ field, errors }: { field: keyof FormState; errors: FormErr
   );
 }
 
-function formatStartDate(raw: string | null): string {
-  if (!raw) return "";
-  const dateStr = String(raw).slice(0, 10);
-  const d = new Date(dateStr + "T12:00:00");
-  if (isNaN(d.getTime())) return "";
-  return ` · ${d.toLocaleDateString("pt-BR", { month: "short", year: "numeric" })}`;
-}
-
 /** Próxima parcela (índice = já pagas) cai no mês civil atual. Sem data, conta como deste mês. */
 function isDueThisMonth(plan: Plan, now = new Date()): boolean {
   if (plan.paid_installments >= plan.installments) return false;
@@ -654,140 +632,237 @@ function isDueThisMonth(plan: Plan, now = new Date()): boolean {
   return due.getFullYear() === now.getFullYear() && due.getMonth() === now.getMonth();
 }
 
-function calcEndDate(plan: Plan): string {
-  const remaining = plan.installments - plan.paid_installments;
-  if (remaining <= 0) return "Quitado";
-  let base: Date;
-  if (plan.start_date) {
-    const dateStr = String(plan.start_date).slice(0, 10);
-    base = new Date(dateStr + "T12:00:00");
-    if (isNaN(base.getTime())) base = new Date();
-    base = new Date(base.getFullYear(), base.getMonth() + (plan.installments - 1), 1);
-  } else {
-    const now = new Date();
-    base = new Date(now.getFullYear(), now.getMonth() + remaining - 1, 1);
-  }
-  return base.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+function PlanGroupPicker({ groups, value, onChange }: { groups: PlanGroup[]; value: string; onChange: (id: string) => void }) {
+  const chip = (selected: boolean) =>
+    cn(
+      "inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-manipulation",
+      selected ? "border-foreground bg-foreground text-background" : "border-border text-muted-foreground hover:border-foreground/30 hover:text-foreground",
+    );
+  return (
+    <div role="radiogroup" aria-label="Grupo do Plano" className="flex flex-wrap gap-2">
+      <button type="button" role="radio" aria-checked={value === NO_GROUP} className={chip(value === NO_GROUP)} onClick={() => onChange(NO_GROUP)}>
+        Fora do Plano
+      </button>
+      {groups.map((g) => (
+        <button key={g.id} type="button" role="radio" aria-checked={value === g.id} className={chip(value === g.id)} onClick={() => onChange(g.id)}>
+          <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: g.color }} aria-hidden="true" />
+          <span className="truncate">{g.name}</span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
-const stepButton =
-  "flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-border text-foreground/70 hover:bg-muted hover:text-foreground active:bg-muted disabled:opacity-30 disabled:pointer-events-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card";
+function LinkPlanDialog({
+  plan,
+  groups,
+  onClose,
+  onSave,
+}: {
+  plan: Plan | null;
+  groups: PlanGroup[];
+  onClose: () => void;
+  onSave: (plan: Plan, groupId: string | null, startDate: string | null) => void;
+}) {
+  return (
+    <Dialog open={plan !== null} onOpenChange={(v) => { if (!v) onClose(); }}>
+      <DialogContent className="max-w-sm">
+        {plan && <LinkPlanForm key={plan.id} plan={plan} groups={groups} onClose={onClose} onSave={onSave} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function LinkPlanForm({
+  plan,
+  groups,
+  onClose,
+  onSave,
+}: {
+  plan: Plan;
+  groups: PlanGroup[];
+  onClose: () => void;
+  onSave: (plan: Plan, groupId: string | null, startDate: string | null) => void;
+}) {
+  const savedStart = plan.start_date ? String(plan.start_date).slice(0, 10) : "";
+  const [groupId, setGroupId] = useState(plan.plan_group_id && groups.some((g) => g.id === plan.plan_group_id) ? plan.plan_group_id : NO_GROUP);
+  const [startDate, setStartDate] = useState(savedStart || todayIso());
+  const [error, setError] = useState("");
+
+  function save() {
+    if (groupId === NO_GROUP) {
+      onSave(plan, null, savedStart || null);
+      return;
+    }
+    if (!startDate) {
+      setError("Informe a 1ª parcela para lançar no Plano.");
+      return;
+    }
+    onSave(plan, groupId, startDate);
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Lançar no Plano</DialogTitle>
+        <DialogDescription>
+          {plan.description}: a parcela entra em cada mês do Plano, no grupo escolhido.
+        </DialogDescription>
+      </DialogHeader>
+      {groups.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Crie um grupo no Plano para lançar as parcelas nele.</p>
+      ) : (
+        <div className="space-y-4">
+          <PlanGroupPicker groups={groups} value={groupId} onChange={(id) => { setGroupId(id); setError(""); }} />
+          {groupId !== NO_GROUP && (
+            <div className="space-y-1.5">
+              <Label htmlFor="link-start-date">1ª parcela em</Label>
+              <Input
+                id="link-start-date"
+                type="date"
+                value={startDate}
+                onChange={(e) => { setStartDate(e.target.value); setError(""); }}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "link-start-date-error" : undefined}
+                className={error ? "border-destructive" : undefined}
+              />
+              {error && <p id="link-start-date-error" className="text-xs text-destructive">{error}</p>}
+            </div>
+          )}
+        </div>
+      )}
+      <div className="flex gap-2 pt-1">
+        <Button type="button" variant="outline" className="flex-1" onClick={onClose}>Cancelar</Button>
+        <Button type="button" className="flex-1" onClick={save} disabled={groups.length === 0}>Salvar</Button>
+      </div>
+    </>
+  );
+}
 
 function PlanCard({
   plan,
   group,
   onPay,
   onEdit,
+  onLink,
 }: {
   plan: Plan;
   group?: PlanGroup;
   onPay: (plan: Plan, delta: number) => void;
   onEdit: (plan: Plan) => void;
+  onLink: (plan: Plan) => void;
 }) {
+  const [historyOpen, setHistoryOpen] = useState(false);
   const perParcela    = Number(plan.total_amount) / plan.installments;
   const remaining     = plan.installments - plan.paid_installments;
-  const valorRestante = remaining * perParcela;
   const progress      = (plan.paid_installments / plan.installments) * 100;
   const isDone        = plan.paid_installments >= plan.installments;
-  const endDate       = calcEndDate(plan);
+  const { visiveis, ocultos, ultimaPaga, proxima } = registroDePagamentos(plan, historyOpen);
 
   return (
-    <article className={`rounded-xl border overflow-hidden ${isDone ? "bg-card/50" : "bg-card"}`}>
-
-      {/* ── Row 1: name + edit ── */}
-      <div className="flex items-center gap-2 pl-4 pr-1 pt-1">
-        <div className="shrink-0" aria-hidden="true">
-          {isDone
-            ? <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
-            : <Circle className="h-4 w-4 text-muted-foreground/40" />
-          }
-        </div>
-        <h3 className="font-bold text-base flex-1 min-w-0 truncate leading-snug">{plan.description}</h3>
-        <button
-          type="button"
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-foreground/60 hover:text-foreground hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={() => onEdit(plan)}
-          aria-label={`Editar ${plan.description}`}
-        >
-          <Pencil className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-
-      {/* ── Row 2: subtitle — total + start date ── */}
-      <p className="text-[10px] text-muted-foreground tabular-nums pl-10 pr-4 pb-2 -mt-1.5">
-        {fmt(plan.total_amount)}{formatStartDate(plan.start_date)}
-        {group && plan.start_date && (
-          <span className="inline-flex items-center gap-1 whitespace-nowrap">
-            {" · "}
-            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: group.color }} aria-hidden="true" />
-            no planejamento em {group.name}
-          </span>
-        )}
-      </p>
-
-      {/* ── Row 3: stepper around progress ── */}
-      <div className="flex items-center gap-3 px-4 pb-3">
-        <button
-          type="button"
-          className={stepButton}
-          disabled={plan.paid_installments <= 0}
-          onClick={() => onPay(plan, -1)}
-          aria-label={`Desfazer última parcela de ${plan.description}`}
-        >
-          <Minus className="h-4 w-4" aria-hidden="true" />
-        </button>
-        <div className="flex-1 min-w-0 space-y-1.5">
-          <div className="flex items-center justify-between text-[10px] text-muted-foreground tabular-nums">
-            <span aria-live="polite">
-              <span className="font-bold text-foreground">{plan.paid_installments}</span> de {plan.installments} pagas
-            </span>
-            <span>{progress.toFixed(0)}%</span>
+    <article className={cn("overflow-hidden rounded-xl border", isDone ? "bg-card/50" : "bg-card")}>
+      <div className="space-y-3.5 px-4 py-3.5">
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <h3 className="line-clamp-2 break-words text-base font-bold leading-snug">{plan.description}</h3>
+            <p className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
+              {fmt(plan.total_amount)} · {plan.installments}x de {fmt(perParcela)}
+            </p>
           </div>
-          <div className="h-1.5 rounded-full bg-muted overflow-hidden" aria-hidden="true">
+          <button
+            type="button"
+            className="-mr-2 -mt-1.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-foreground/60 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => onEdit(plan)}
+            aria-label={`Editar ${plan.description}`}
+          >
+            <Pencil className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-muted-foreground">
+            <span aria-live="polite">{plan.paid_installments} de {plan.installments} pagas</span>
+            <span className={isDone ? "font-semibold text-emerald-600 dark:text-emerald-400" : undefined}>
+              {isDone ? "Quitado" : `faltam ${remaining}`}
+            </span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
             <div
-              className={`h-full rounded-full motion-safe:transition-[width] motion-safe:duration-500 ease-out ${isDone ? "bg-emerald-500" : "bg-primary"}`}
+              className={cn("h-full rounded-full motion-safe:transition-[width] motion-safe:duration-500 ease-out", isDone ? "bg-emerald-500" : "bg-foreground")}
               style={{ width: `${progress}%` }}
             />
           </div>
         </div>
-        <button
-          type="button"
-          className={stepButton}
-          disabled={isDone}
-          onClick={() => onPay(plan, +1)}
-          aria-label={`Marcar parcela paga de ${plan.description}`}
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
 
-      {/* ── Row 4: financials + end date ── */}
-      <div className="flex items-end justify-between gap-2 border-t px-4 py-3">
-        <div className="flex items-baseline gap-4 min-w-0">
-          <div>
-            <p className="text-[10px] text-muted-foreground leading-none mb-1">Por parcela</p>
-            <p className="text-sm font-display font-black tabular-nums leading-none">{fmt(perParcela)}</p>
+        {ultimaPaga && (
+          <div className="flex items-center gap-2 rounded-[10px] bg-emerald-500/10 px-3 py-2.5 text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+            <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">{ultimaPaga} pago</span>
           </div>
-          {!isDone && (
-            <div>
-              <p className="text-[10px] text-muted-foreground leading-none mb-1">Restante</p>
-              <p className="text-sm font-display font-black tabular-nums leading-none">{fmt(valorRestante)}</p>
-            </div>
+        )}
+
+        {proxima && (
+          <button
+            type="button"
+            onClick={() => onPay(plan, +1)}
+            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-foreground px-3.5 text-sm font-bold text-background transition-opacity hover:opacity-90 active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card touch-manipulation"
+          >
+            <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 truncate">Marcar {proxima} como pago</span>
+          </button>
+        )}
+
+        {visiveis.length > 0 && (
+          <section className="space-y-1.5" aria-label="Registro de pagamentos">
+            <h4 className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">Registro de pagamentos</h4>
+            <ul className="space-y-1.5">
+              {visiveis.map((mes) => (
+                <li key={mes} className="flex items-center gap-2 text-sm">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate">{mes} pago</span>
+                </li>
+              ))}
+            </ul>
+            {(ocultos > 0 || historyOpen) && (
+              <button
+                type="button"
+                onClick={() => setHistoryOpen((v) => !v)}
+                aria-expanded={historyOpen}
+                className="-ml-1 min-h-9 rounded-md px-1 text-[11px] font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {historyOpen ? "Ocultar histórico" : verMaisLabel(ocultos)}
+              </button>
+            )}
+          </section>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="shrink-0">
+            <p className="whitespace-nowrap text-[10px] leading-none text-muted-foreground">Por parcela</p>
+            <p className="mt-1 whitespace-nowrap font-display text-sm font-black tabular-nums leading-none">{fmt(perParcela)}</p>
+          </div>
+          {plan.paid_installments > 0 && (
+            <button
+              type="button"
+              onClick={() => onPay(plan, -1)}
+              className="-mr-2 min-h-10 min-w-0 max-w-full truncate rounded-lg px-2 text-[11px] font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Desfazer {ultimaPaga ?? "último"}
+            </button>
           )}
         </div>
-        {!isDone && endDate && (
-          <p className="text-[10px] text-muted-foreground text-right shrink-0">
-            até {endDate}
-          </p>
-        )}
-        {isDone && (
-          <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-[0.18em] shrink-0">
-            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-            Quitado
-          </span>
-        )}
-      </div>
 
+        <button
+          type="button"
+          onClick={() => onLink(plan)}
+          className="-ml-1 flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-1 text-[11px] font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className={cn("min-w-0 truncate", group ? "text-emerald-600 dark:text-emerald-400" : "text-foreground")}>
+            {group ? `No Plano: ${group.name}` : "Lançar no Plano"}
+          </span>
+        </button>
+      </div>
     </article>
   );
 }
